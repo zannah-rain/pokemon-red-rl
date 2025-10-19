@@ -1,1 +1,6 @@
 *.png
+*.gb
+*.json
+*.pyc
+*.pkl
+*.ram

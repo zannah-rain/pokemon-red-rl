@@ -1,0 +1,265 @@
+# TODO
+# Input current score & previous action? so the exploration routine can figure out what wins using live logic as well as training
+# Use transformers!
+# Predict score & outcomepredloss separately! So the training of each don't interfere with each other!
+# Can also predict how unknown EVERY possible button press would be, and use that somehow?
+# Weight training samples by time proximity to error (maybe decay abs error backwards at the same rate as gamma?)
+# Also prediction of outcome loss doesn't need Qifying, it's just about the next frame!
+# Don't just reward novelty, predict it separately (like separate prediction of score and surprise)! So reasoning can be applied better
+# Novelty metric from further through the network as a measure of "out of comfort zone" / "self growth"
+# Novelty of button press
+# Find a way to reward NOVELTY on top of VARIETY
+# consider novelty as mean distance rather than quantile, might better find unusual situations?
+# Predict error of predicted state along with each button separately (and any other component of score!)
+# Selectively forget memories to align standard deviation of reward towards 1?
+# Predicting each score component individually would enable adaptive behaviour changes, as the subcomponents are well behaved (m0s1 assumption)
+# TODO: Classify unsupervised learning: Is new state real or randomized (shuffled). Predict for predicted state, press buttons with more random predicted state.
+# TODO: Subgoals for learning
+
+import pyboy
+import pyboy.botsupport
+import pyboy.plugins.game_wrapper_pokemon_gen1
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import numpy as np
+import math
+import pandas as pd
+import sys
+import os
+from plot_stats import plot_stats
+from dataclasses import dataclass
+# TODO: Decode past the encoding stage, as just removing info in the encoder will be improving the decoding loss!
+
+from replay_memory import Transition, ReplayMemory
+from player import Player
+from player_network import InternalNetworkState, NetworkState
+from calculate_score import calculate_score
+
+from collections import namedtuple, deque
+from pathlib import Path
+
+state_data = namedtuple("state_data", ["screen_data", "current_score"])
+
+base_game = pyboy.PyBoy("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb", sound=True, game_wrapper=True)
+wrapper = base_game.game_wrapper()
+bot_interface = base_game.botsupport_manager()
+
+MIN_BATCH_SIZE = 128
+BATCH_STEP = 128  # 1024
+GAMMA = 0.99
+UNCERTAINTY_GAMMA = 0.95
+EPS_START = 1000
+EPS_END = 10
+EPS_DECAY = 1_000_000 # 1_000_000
+TAU = 0.05
+LR = 0.01
+
+PLAYER_CHECKPOINT_PATH = Path("player.pkl")
+PLAYER_OPTIMIZER_PATH = Path("player_opt.pkl")
+TARGET_CHECKPOINT_PATH = Path("target.pkl")
+PYBOY_CHECKPOINT_PATH = Path("game.pkl")
+MEMORY_CHECKPOINT_PATH = Path("memory.pkl")
+
+# if GPU is to be used
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+allowed_input = namedtuple("allowedinput", ("name", "input", "release"))
+allowed_inputs = [
+    allowed_input("UP", pyboy.WindowEvent.PRESS_ARROW_UP, pyboy.WindowEvent.RELEASE_ARROW_UP),
+    allowed_input("DOWN", pyboy.WindowEvent.PRESS_ARROW_DOWN, pyboy.WindowEvent.RELEASE_ARROW_DOWN),
+    allowed_input("RIGHT", pyboy.WindowEvent.PRESS_ARROW_RIGHT, pyboy.WindowEvent.RELEASE_ARROW_RIGHT),
+    allowed_input("LEFT", pyboy.WindowEvent.PRESS_ARROW_LEFT, pyboy.WindowEvent.RELEASE_ARROW_LEFT),
+    allowed_input("A", pyboy.WindowEvent.PRESS_BUTTON_A, pyboy.WindowEvent.RELEASE_BUTTON_A),
+    allowed_input("B", pyboy.WindowEvent.PRESS_BUTTON_B, pyboy.WindowEvent.RELEASE_BUTTON_B),
+    allowed_input("SELECT", pyboy.WindowEvent.PRESS_BUTTON_SELECT, pyboy.WindowEvent.RELEASE_BUTTON_SELECT),
+    allowed_input("START", pyboy.WindowEvent.PRESS_BUTTON_START, pyboy.WindowEvent.RELEASE_BUTTON_START)
+    # allowed_input("PASS", pyboy.WindowEvent.PASS, pyboy.WindowEvent.PASS)
+]
+
+player = Player.create_player(buttons=allowed_inputs,
+                              n_allowed_inputs=len(allowed_inputs),
+                              activation_function=nn.RReLU(),
+                              learning_rate=LR,
+                              network_checkpoint_path=PLAYER_CHECKPOINT_PATH,
+                              optimizer_checkpoint_path=PLAYER_OPTIMIZER_PATH,
+                              memory_checkpoint_path=MEMORY_CHECKPOINT_PATH,
+                              memory_size=50_000,
+                              device=device,
+                              gamma=GAMMA,
+                              uncertainty_gamma=UNCERTAINTY_GAMMA)
+player.memory.load_checkpoint()
+
+@dataclass
+class Run:
+    steps_done: int
+    current_internal_state: InternalNetworkState
+    frame_id: int = 0
+    best_move_picked: deque = deque(maxlen=300)
+
+
+if len(player.memory.memory) > 0:
+    run = Run(steps_done=len(player.memory.memory),
+              current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory[-1].lstm_initial_hidden_state, lstm_cell_state=player.memory[-1].lstm_initial_cell_state))
+else:
+    run = Run(steps_done=0, 
+              current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([3, 1, 512]), lstm_cell_state=torch.zeros([3, 1, 512])))
+
+screen = bot_interface.screen()
+# screen_data = np.moveaxis(screen.screen_ndarray(), [2], [0])
+#compressed_screen_background = bot_interface.tilemap_background()
+#compressed_screen_foreground = bot_interface.tilemap_window()
+#screen_data = np.moveaxis(compressed_screen_background.signed_tile_data)
+
+screen_data = wrapper.game_area().base
+state = state_data(torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), torch.tensor([[0]]))
+
+queued_key = None
+queue_time = 0
+
+decisions_since_last_training = 0
+player_loss = 0
+outcome_learner_loss = 0
+uncertainty_loss = 0
+variety = 0
+shallow_variety = 0
+
+if os.path.exists(PYBOY_CHECKPOINT_PATH):
+    with open(PYBOY_CHECKPOINT_PATH, "rb") as f:
+        base_game.load_state(f)
+    print("Reloaded past state!")
+
+
+action = None
+score = None
+reward = None
+current_intermediate_results = None
+current_shallow_internal_state = None
+
+training_stats = list()
+live_stats = deque(maxlen=500)
+
+intermediate_results_buffer = deque(maxlen=MIN_BATCH_SIZE)
+shallow_variety_buffer = deque(maxlen=MIN_BATCH_SIZE)
+deep_variety_buffer = deque(maxlen=MIN_BATCH_SIZE)
+
+while True:
+    run.frame_id += 1
+
+    try:
+        sys.stdout = open(os.devnull, "w")
+        player_data = wrapper.get_player()
+        sys.stdout = sys.__stdout__
+    except ValueError:
+        sys.stdout = sys.__stdout__
+        base_game.tick()
+        continue
+
+    if queued_key is not None:
+        queue_time -= 1
+        if queue_time <= 0:
+            base_game.send_input(queued_key)
+            base_game.tick()
+            queued_key = None
+            continue
+
+    # Only do one action per 30 frames
+    if run.frame_id % 30 != 0:
+        base_game.tick()
+        continue
+
+    # Get info about current state (after previous action, before next action)
+    screen_data = wrapper.game_area().base
+
+    # Handle rewards
+    prior_score = score
+    score = calculate_score(player_data=player_data, wrapper=wrapper)
+
+    # player(forward) to now return internal state as well!!
+    # Calculate current excitement / interest to feed back in!
+    # TODO!
+    # predicted_state_image = player.predict_next_state(internal_state=current_intermediate_results, button_press_embedding=state_prediction_button_press)
+
+    #next_embedded_states = player.tile_embedding(next_state_batch_image).detach()
+
+    # Compute Huber loss
+    #understanding_criterion = nn.SmoothL1Loss(reduction="mean")
+    #understanding_loss = understanding_criterion(expected_next_state_given_this_button_no_button_grad, next_embedded_states)
+
+    # Per-record loss to help steer score loss function towards pressing trickier buttons!
+    #understanding_rowwise_criterion = nn.SmoothL1Loss(reduction="none")
+    #understanding_rowwise_loss = understanding_rowwise_criterion(expected_next_state_given_this_button_with_grad_through_button, next_embedded_states).mean(dim=[1, 2, 3])  # One overall mean
+
+
+    prior_state = state
+
+    if action is None:
+        state_action = torch.tensor([0])
+    else:
+        state_action = action
+    state = state_data(torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), torch.cat([torch.tensor([[score]]), F.one_hot(state_action, num_classes=len(allowed_inputs)).squeeze(1)], dim=1))
+
+    if (prior_score is not None and score is not None):
+        reward = score - prior_score
+        # reward = score  # Maybe lstm can handle this better
+        if action is not None:
+            player.memory.push(prior_state, action, state, torch.tensor([[reward]], dtype=torch.float), run.current_internal_state.lstm_hidden_state, run.current_internal_state.lstm_cell_state)
+
+    # Make decision on next action
+    temperature = EPS_END + (EPS_START - EPS_END) * math.exp(-1. * run.steps_done / EPS_DECAY)
+    run.steps_done += 1
+
+    current_network_state = NetworkState(state=state, internal_network_state=run.current_internal_state)
+
+    action, current_intermediate_results, current_internal_network_state, this_best_move_picked = player.select_action(current_network_state, temperature)
+    run.best_move_picked.append(this_best_move_picked)
+    intermediate_results_buffer.append(current_intermediate_results)
+    deep_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_encoding.detach(), torch.cat([i.initial_encoding for i in intermediate_results_buffer]).detach()).mean(dim=1))
+    shallow_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_embedding.detach(), torch.cat([i.initial_embedding for i in intermediate_results_buffer]).detach()).mean(dim=[1, 2, 3]))
+    
+    live_stats.append({"decision_id": decisions_since_last_training, "basic_variety": shallow_variety_buffer[-1], "fulfilling_variety": deep_variety_buffer[-1]})
+
+    button_to_press = allowed_inputs[action]
+    print(button_to_press[0])
+
+    base_game.send_input(button_to_press[1])
+    base_game.tick()
+
+    queued_key = button_to_press[2]
+    queue_time = 5
+
+    decisions_since_last_training += 1
+    if decisions_since_last_training % max(MIN_BATCH_SIZE * 100, 2048 * 20) == 0:
+        print("Saving checkpoint...")
+        with open(PYBOY_CHECKPOINT_PATH, "wb") as f:
+            base_game.save_state(f)
+        player.save_checkpoint()
+        torch.save(player.memory.memory, MEMORY_CHECKPOINT_PATH)
+
+    if decisions_since_last_training % BATCH_STEP == 0:
+        print("Training on batch...")
+        training_stats.append({"batch_id": run.frame_id/(30*BATCH_STEP), 
+                               "score": score, 
+                               "score_loss": player_loss, 
+                               "state_prediction_loss": outcome_learner_loss, 
+                               "uncertainty_loss": uncertainty_loss,
+                               "shallow_variety": shallow_variety, 
+                               "deep_variety": variety,
+                               "temperature": temperature})
+        player_loss, uncertainty_loss, outcome_learner_loss, variety, shallow_variety = player.train(min_batch_size=MIN_BATCH_SIZE)
+            
+        if player_loss is None:
+            continue
+
+        plot_stats(training_stats=training_stats, best_move_picked=run.best_move_picked, live_stats = live_stats)
+
+        # Invalidate current state after training, otherwise the bulk of learning is done because of adjustments to the score from a learning loop!
+        # I don't think this is needed any more as the reward has been decoupled from the current state of the network
+        #prior_score = None
+        #prior_state = None
+        #state = None
+        #action = None
+        #reward = None
+
+        player.update_target_network(tau=TAU)
+    
