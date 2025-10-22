@@ -39,21 +39,21 @@ from calculate_score import calculate_score
 from collections import namedtuple, deque
 from pathlib import Path
 
-state_data = namedtuple("state_data", ["screen_data", "current_score"])
+state_data = namedtuple("state_data", ["screen_data", "state_linear_features"])
 
 base_game = pyboy.PyBoy("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb", sound=True, game_wrapper=True)
 wrapper = base_game.game_wrapper()
 bot_interface = base_game.botsupport_manager()
 
-MIN_BATCH_SIZE = 128
-BATCH_STEP = 128  # 1024
+MIN_BATCH_SIZE = 128 * 8
+BATCH_STEP = 128 * 8 # 1024
 GAMMA = 0.99
-UNCERTAINTY_GAMMA = 0.95
-EPS_START = 1000
-EPS_END = 10
+UNCERTAINTY_GAMMA = 0.99
+EPS_START = 1
+EPS_END = 1
 EPS_DECAY = 1_000_000 # 1_000_000
 TAU = 0.05
-LR = 0.01
+LR = 0.001
 
 PLAYER_CHECKPOINT_PATH = Path("player.pkl")
 PLAYER_OPTIMIZER_PATH = Path("player_opt.pkl")
@@ -79,6 +79,7 @@ allowed_inputs = [
 
 player = Player.create_player(buttons=allowed_inputs,
                               n_allowed_inputs=len(allowed_inputs),
+                              extra_linear_features=5,
                               activation_function=nn.RReLU(),
                               learning_rate=LR,
                               network_checkpoint_path=PLAYER_CHECKPOINT_PATH,
@@ -88,7 +89,7 @@ player = Player.create_player(buttons=allowed_inputs,
                               device=device,
                               gamma=GAMMA,
                               uncertainty_gamma=UNCERTAINTY_GAMMA)
-player.memory.load_checkpoint()
+player.load_checkpoint()
 
 @dataclass
 class Run:
@@ -100,7 +101,7 @@ class Run:
 
 if len(player.memory.memory) > 0:
     run = Run(steps_done=len(player.memory.memory),
-              current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory[-1].lstm_initial_hidden_state, lstm_cell_state=player.memory[-1].lstm_initial_cell_state))
+              current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory.memory[-1].lstm_initial_hidden_state, lstm_cell_state=player.memory.memory[-1].lstm_initial_cell_state))
 else:
     run = Run(steps_done=0, 
               current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([3, 1, 512]), lstm_cell_state=torch.zeros([3, 1, 512])))
@@ -112,17 +113,20 @@ screen = bot_interface.screen()
 #screen_data = np.moveaxis(compressed_screen_background.signed_tile_data)
 
 screen_data = wrapper.game_area().base
-state = state_data(torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), torch.tensor([[0]]))
+state = state_data(screen_data=torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), 
+                   state_linear_features=torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float, device=device))  # Linear features = prior_reward, prior_action
 
 queued_key = None
 queue_time = 0
 
 decisions_since_last_training = 0
 player_loss = 0
+player_abs_error_estimation_loss = 0
 outcome_learner_loss = 0
 uncertainty_loss = 0
 variety = 0
 shallow_variety = 0
+uniqueness = 0
 
 if os.path.exists(PYBOY_CHECKPOINT_PATH):
     with open(PYBOY_CHECKPOINT_PATH, "rb") as f:
@@ -135,13 +139,15 @@ score = None
 reward = None
 current_intermediate_results = None
 current_shallow_internal_state = None
+temperature = EPS_END + (EPS_START - EPS_END) * math.exp(-1. * 1 / EPS_DECAY)
 
 training_stats = list()
 live_stats = deque(maxlen=500)
 
-intermediate_results_buffer = deque(maxlen=MIN_BATCH_SIZE)
-shallow_variety_buffer = deque(maxlen=MIN_BATCH_SIZE)
-deep_variety_buffer = deque(maxlen=MIN_BATCH_SIZE)
+intermediate_results_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
+shallow_variety_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
+deep_variety_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
+uniqueness_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
 
 while True:
     run.frame_id += 1
@@ -197,7 +203,19 @@ while True:
         state_action = torch.tensor([0])
     else:
         state_action = action
-    state = state_data(torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), torch.cat([torch.tensor([[score]]), F.one_hot(state_action, num_classes=len(allowed_inputs)).squeeze(1)], dim=1))
+    state = state_data(screen_data=torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0), 
+                       state_linear_features=torch.cat(
+                            [
+                                #torch.tensor([[reward if reward is not None else 0.0,
+                                #               temperature if temperature is not None else 0.0,
+                                #               deep_variety_buffer[-1] if deep_variety_buffer else 0.0,
+                                #               shallow_variety_buffer[-1] if shallow_variety_buffer else 0.0,
+                                #               uniqueness_buffer[-1] if uniqueness_buffer else 0.0,
+                                #               ]], dtype=torch.float, device=device),
+                                torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float, device=device),
+                                F.one_hot(state_action, num_classes=len(allowed_inputs)).squeeze(1)
+                            ], dim=1
+                       ))
 
     if (prior_score is not None and score is not None):
         reward = score - prior_score
@@ -211,16 +229,23 @@ while True:
 
     current_network_state = NetworkState(state=state, internal_network_state=run.current_internal_state)
 
-    action, current_intermediate_results, current_internal_network_state, this_best_move_picked = player.select_action(current_network_state, temperature)
+    action, current_intermediate_results, current_internal_network_state, this_best_move_picked, network_outputs = player.select_action(current_network_state, temperature, pick_best=False)
+    mem_change = (run.current_internal_state.lstm_cell_state.detach() - current_internal_network_state.lstm_cell_state.detach()).abs().mean().item()
+    run.current_internal_state = current_internal_network_state
     run.best_move_picked.append(this_best_move_picked)
-    intermediate_results_buffer.append(current_intermediate_results)
-    deep_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_encoding.detach(), torch.cat([i.initial_encoding for i in intermediate_results_buffer]).detach()).mean(dim=1))
-    shallow_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_embedding.detach(), torch.cat([i.initial_embedding for i in intermediate_results_buffer]).detach()).mean(dim=[1, 2, 3]))
     
-    live_stats.append({"decision_id": decisions_since_last_training, "basic_variety": shallow_variety_buffer[-1], "fulfilling_variety": deep_variety_buffer[-1]})
+    if (decisions_since_last_training > MIN_BATCH_SIZE) and (decisions_since_last_training % 25 == 0):
+        # TODO: Do not compare this record against itself
+        # This is very slooooow
+        # intermediate_results_buffer.append(current_intermediate_results)
+        # deep_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_encoding.detach(), torch.cat([i.initial_encoding for i in intermediate_results_buffer]).detach()).mean(dim=[0, 1]))
+        # shallow_variety_buffer.append(torch.cdist(intermediate_results_buffer[-1].initial_embedding.detach().flatten(1), torch.cat([i.initial_embedding.flatten(1) for i in intermediate_results_buffer]).detach()).mean(dim=[0, 1]))
+        # uniqueness_buffer.append(torch.quantile(torch.cdist(intermediate_results_buffer[-1].initial_embedding.detach().flatten(1), torch.cat([i.initial_embedding.flatten(1) for i in intermediate_results_buffer]).detach()), 0.02, dim=1))
+        # live_stats.append({"decision_id": decisions_since_last_training, "basic_variety": shallow_variety_buffer[-1], "fulfilling_variety": deep_variety_buffer[-1], "uniqueness": uniqueness_buffer[-1]})
+        pass
 
     button_to_press = allowed_inputs[action]
-    print(button_to_press[0])
+    print(f"{button_to_press[0]}\t Sc: {network_outputs.button_press_embedding.detach().cpu().numpy()[0][action]:.1f}\t ScU: {network_outputs.button_press_embedding_abs_error.detach().cpu().numpy()[0][action]:.1f}\t StU: {network_outputs.result_uncertainty.detach().cpu().numpy()[0][action]:.1f}\t MemChg: {mem_change:.2f}")
 
     base_game.send_input(button_to_press[1])
     base_game.tick()
@@ -229,7 +254,7 @@ while True:
     queue_time = 5
 
     decisions_since_last_training += 1
-    if decisions_since_last_training % max(MIN_BATCH_SIZE * 100, 2048 * 20) == 0:
+    if decisions_since_last_training % max(MIN_BATCH_SIZE * 5, 2048 * 5) == 0:
         print("Saving checkpoint...")
         with open(PYBOY_CHECKPOINT_PATH, "wb") as f:
             base_game.save_state(f)
@@ -241,12 +266,14 @@ while True:
         training_stats.append({"batch_id": run.frame_id/(30*BATCH_STEP), 
                                "score": score, 
                                "score_loss": player_loss, 
+                               "score_abs_error_estimation_loss": player_abs_error_estimation_loss,
                                "state_prediction_loss": outcome_learner_loss, 
                                "uncertainty_loss": uncertainty_loss,
                                "shallow_variety": shallow_variety, 
                                "deep_variety": variety,
-                               "temperature": temperature})
-        player_loss, uncertainty_loss, outcome_learner_loss, variety, shallow_variety = player.train(min_batch_size=MIN_BATCH_SIZE)
+                               "temperature": temperature,
+                               "uniqueness": uniqueness})
+        player_loss, uncertainty_loss, outcome_learner_loss, variety, shallow_variety, uniqueness, player_abs_error_estimation_loss = player.train(min_batch_size=MIN_BATCH_SIZE)
             
         if player_loss is None:
             continue

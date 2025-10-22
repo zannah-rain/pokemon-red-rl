@@ -15,7 +15,9 @@ class ReplayMemory(object):
         self.memory.append(Transition(*args))
 
     def sample(self, batch_size) -> Transition:
-        return random.sample(self.memory, k=batch_size)
+        # Now ensures sampled transitions are in observed order
+        indices = random.sample(range(len(self.memory)), batch_size)
+        return [self.memory[i] for i in sorted(indices)]
     
     def __getitem__(self, index: int) -> Transition:
         return self.memory[index]

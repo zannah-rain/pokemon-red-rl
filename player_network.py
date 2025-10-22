@@ -6,7 +6,7 @@ from pathlib import Path
 from self_attention import SelfAttention
 from convolution import Convolution
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, List
 
 
 @dataclass
@@ -37,6 +37,11 @@ class NetworkOutputs:
     total_score_prediction: torch.Tensor
     button_press_embedding: torch.Tensor
     result_uncertainty: torch.Tensor
+    button_press_embedding_abs_error: torch.Tensor
+
+class NamedNetworkOutputs:
+    name: str
+    weight: float
 
 
 class PlayerNetwork(torch.nn.Module):
@@ -44,11 +49,14 @@ class PlayerNetwork(torch.nn.Module):
     def __init__(self, 
                  buttons: list, 
                  n_allowed_inputs: int,  
+                 extra_linear_features: int,
                  learning_rate: float,
-                 activation_function: callable):
+                 activation_function: callable,
+                 outputs: List[NamedNetworkOutputs]):
         super().__init__()
 
         self.n_allowed_inputs = n_allowed_inputs
+        self.extra_linear_features = extra_linear_features
         self.learning_rate = learning_rate
 
         self.activation_function = activation_function
@@ -75,7 +83,7 @@ class PlayerNetwork(torch.nn.Module):
         self.flatten = nn.Flatten(start_dim=1)
 
         self.internal_linear_layer_1 = nn.Sequential(
-            nn.Linear(50*9*10 + 1 + n_allowed_inputs, 512),  # Inputs is the channels x size of the final convolution, + 1 for the current score being fed in as a float, +1 for the previous button pressed being fed in (as the lstm will want to know!)
+            nn.Linear(50*9*10 + extra_linear_features + n_allowed_inputs, 512),  # Inputs is the channels x size of the final convolution, + 1 for the current score being fed in as a float, +1 for the previous button pressed being fed in (as the lstm will want to know!)
             nn.Dropout(p=0.3),
             nn.ReLU()
         )
@@ -92,8 +100,8 @@ class PlayerNetwork(torch.nn.Module):
         self.internal_lstm_layer = nn.LSTM(input_size=512, hidden_size=512, dropout=0.2, batch_first=True, num_layers=3)
         self.internal_attention_layer_1 = SelfAttention(embedding_dim=512)
 
-        self.button_output = nn.Linear(512, len(buttons))
-        self.outcome_uncertainty = nn.Linear(512, len(buttons))
+        self.outputs_info = outputs
+        self.outputs_layers = [nn.Linear(512, len(buttons)) for _ in outputs]
 
         self.norm_1 = nn.LayerNorm([18, 20])
         self.norm_2 = nn.LayerNorm([9, 10])
@@ -185,17 +193,25 @@ class PlayerNetwork(torch.nn.Module):
         deep_internal_state, hidden_state = self.internal_processing(shallow_internal_state, hidden_state)
 
         button_press_embedding = self.button_output(deep_internal_state)
+        button_press_embedding_abs_error = self.button_output_abs_error_estimation(deep_internal_state)
         result_uncertainty = self.outcome_uncertainty(deep_internal_state)
 
         final_score_prediction = button_press_embedding + result_uncertainty
 
         intermediate_results = IntermediateResults(initial_embedding, initial_encoding, shallow_internal_state, deep_internal_state)
 
-        outputs = NetworkOutputs(final_score_prediction, button_press_embedding, result_uncertainty)
+        outputs = NetworkOutputs(final_score_prediction, 
+                                 button_press_embedding, 
+                                 result_uncertainty, 
+                                 button_press_embedding_abs_error=button_press_embedding_abs_error)
 
         return outputs, intermediate_results, hidden_state
 
     def copy(self) -> "PlayerNetwork":
-        new_network = PlayerNetwork(self.buttons, self.n_allowed_inputs, self.learning_rate, self.activation_function)
+        new_network = PlayerNetwork(buttons=self.buttons, 
+                                    extra_linear_features=self.extra_linear_features,
+                                    n_allowed_inputs=self.n_allowed_inputs, 
+                                    learning_rate=self.learning_rate, 
+                                    activation_function=self.activation_function)
         new_network.load_state_dict(self.state_dict())
         return new_network
