@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from replay_memory import Transition, ReplayMemory
 from player import Player
-from player_network import InternalNetworkState, NetworkState
+from player_network import InternalNetworkState, NetworkState, NetworkOutputs, IntermediateResults, NamedNetworkOutputs
 from calculate_score import calculate_score
 
 from collections import namedtuple, deque
@@ -45,8 +45,9 @@ base_game = pyboy.PyBoy("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced)
 wrapper = base_game.game_wrapper()
 bot_interface = base_game.botsupport_manager()
 
+LSTM_BATCH_SIZE = 128 * 8  # Important but very slow, so gradients are backpropagated through smaller batches
 MIN_BATCH_SIZE = 128 * 8
-BATCH_STEP = 128 * 8 # 1024
+BATCH_STEP = 128 * 8 # 1024 (Not every single step needed, as they are highly correlated and it's more fun to watch the bot play!)
 GAMMA = 0.99
 UNCERTAINTY_GAMMA = 0.99
 EPS_START = 1
@@ -54,6 +55,8 @@ EPS_END = 1
 EPS_DECAY = 1_000_000 # 1_000_000
 TAU = 0.05
 LR = 0.001
+PLAYER_NET_INTERNAL_LAYER_SIZE = 512
+PLAYER_JSON_INFO_PATH = Path("player_network_info.json")
 
 PLAYER_CHECKPOINT_PATH = Path("player.pkl")
 PLAYER_OPTIMIZER_PATH = Path("player_opt.pkl")
@@ -85,10 +88,22 @@ player = Player.create_player(buttons=allowed_inputs,
                               network_checkpoint_path=PLAYER_CHECKPOINT_PATH,
                               optimizer_checkpoint_path=PLAYER_OPTIMIZER_PATH,
                               memory_checkpoint_path=MEMORY_CHECKPOINT_PATH,
-                              memory_size=50_000,
+                              target_checkpoint_path=TARGET_CHECKPOINT_PATH,
+                              memory_size=100_000,
                               device=device,
                               gamma=GAMMA,
-                              uncertainty_gamma=UNCERTAINTY_GAMMA)
+                              uncertainty_gamma=UNCERTAINTY_GAMMA,
+                              player_net_internal_layer_size=PLAYER_NET_INTERNAL_LAYER_SIZE,
+                              json_info_path=PLAYER_JSON_INFO_PATH,
+                              gamma_activation_epoch=50,
+                              outputs=[
+                                  #NamedNetworkOutputs(name="batch_variety", short_name="V", weight=0.05, abs_error_estimation_weight=0.1, train_weight=0.1, train_abs_error_estimation_weight=0.05),
+                                  #NamedNetworkOutputs(name="batch_shallow_variety", short_name="SV", weight=0.05, abs_error_estimation_weight=0.1, train_weight=0.1, train_abs_error_estimation_weight=0.05),
+                                  #NamedNetworkOutputs(name="batch_uniqueness", short_name="U", weight=0.05, abs_error_estimation_weight=0.1, train_weight=0.1, train_abs_error_estimation_weight=0.05),
+                                  NamedNetworkOutputs(name="score", short_name="S", weight=1.0, abs_error_estimation_weight=0.5, train_weight=0.5, train_abs_error_estimation_weight=0.25),
+                                  NamedNetworkOutputs(name="ordered_shallow_min_distances", short_name="OSMD", weight=1.0, abs_error_estimation_weight=0.2, train_weight=0.2, train_abs_error_estimation_weight=0.1),
+                                  NamedNetworkOutputs(name="ordered_deep_min_distances", short_name="ODMD", weight=1.0, abs_error_estimation_weight=0.2, train_weight=0.2, train_abs_error_estimation_weight=0.1),
+                                  NamedNetworkOutputs(name="understanding_error", short_name="UE", weight=1.0, abs_error_estimation_weight=0, train_weight=1.0, train_abs_error_estimation_weight=0.1)])
 player.load_checkpoint()
 
 @dataclass
@@ -104,7 +119,7 @@ if len(player.memory.memory) > 0:
               current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory.memory[-1].lstm_initial_hidden_state, lstm_cell_state=player.memory.memory[-1].lstm_initial_cell_state))
 else:
     run = Run(steps_done=0, 
-              current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([3, 1, 512]), lstm_cell_state=torch.zeros([3, 1, 512])))
+              current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE]), lstm_cell_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE])))
 
 screen = bot_interface.screen()
 # screen_data = np.moveaxis(screen.screen_ndarray(), [2], [0])
@@ -120,13 +135,12 @@ queued_key = None
 queue_time = 0
 
 decisions_since_last_training = 0
-player_loss = 0
-player_abs_error_estimation_loss = 0
+first_order_losses = None
+error_losses = None
 outcome_learner_loss = 0
 uncertainty_loss = 0
-variety = 0
-shallow_variety = 0
-uniqueness = 0
+ordered_shallow_min_distances = 0
+ordered_deep_min_distances = 0
 
 if os.path.exists(PYBOY_CHECKPOINT_PATH):
     with open(PYBOY_CHECKPOINT_PATH, "rb") as f:
@@ -145,9 +159,6 @@ training_stats = list()
 live_stats = deque(maxlen=500)
 
 intermediate_results_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
-shallow_variety_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
-deep_variety_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
-uniqueness_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
 
 while True:
     run.frame_id += 1
@@ -231,7 +242,11 @@ while True:
 
     action, current_intermediate_results, current_internal_network_state, this_best_move_picked, network_outputs = player.select_action(current_network_state, temperature, pick_best=False)
     mem_change = (run.current_internal_state.lstm_cell_state.detach() - current_internal_network_state.lstm_cell_state.detach()).abs().mean().item()
-    run.current_internal_state = current_internal_network_state
+
+    # Only update changes to internal state proportionally to the average time between transitions sampled from memory
+    average_time_between_memory_samples = max(1, len(player.memory.memory) / LSTM_BATCH_SIZE)
+    run.current_internal_state = InternalNetworkState(lstm_hidden_state=current_internal_network_state.lstm_hidden_state.detach() / average_time_between_memory_samples + run.current_internal_state.lstm_hidden_state.detach() * (1 - 1 / average_time_between_memory_samples),
+                                                       lstm_cell_state=current_internal_network_state.lstm_cell_state.detach() / average_time_between_memory_samples + run.current_internal_state.lstm_cell_state.detach() * (1 - 1 / average_time_between_memory_samples))
     run.best_move_picked.append(this_best_move_picked)
     
     if (decisions_since_last_training > MIN_BATCH_SIZE) and (decisions_since_last_training % 25 == 0):
@@ -245,7 +260,7 @@ while True:
         pass
 
     button_to_press = allowed_inputs[action]
-    print(f"{button_to_press[0]}\t Sc: {network_outputs.button_press_embedding.detach().cpu().numpy()[0][action]:.1f}\t ScU: {network_outputs.button_press_embedding_abs_error.detach().cpu().numpy()[0][action]:.1f}\t StU: {network_outputs.result_uncertainty.detach().cpu().numpy()[0][action]:.1f}\t MemChg: {mem_change:.2f}")
+    print(f"{button_to_press[0]}\tT: {network_outputs.total_score_prediction.squeeze()[action].item():.1f}\tMemChg: {mem_change:.2f}\t" + "\t".join([f"{output_info.short_name}: {network_output.squeeze()[action].item():.3f}\t{output_info.short_name+'(E):'} {error_output.squeeze()[action].item():.1f}" for i, (output_info, network_output, error_output) in enumerate(zip(player.player_network.outputs_info, network_outputs.outputs_list, network_outputs.outputs_abs_error_estimation_list))]))
 
     base_game.send_input(button_to_press[1])
     base_game.tick()
@@ -254,7 +269,7 @@ while True:
     queue_time = 5
 
     decisions_since_last_training += 1
-    if decisions_since_last_training % max(MIN_BATCH_SIZE * 5, 2048 * 5) == 0:
+    if (decisions_since_last_training % (max(MIN_BATCH_SIZE, BATCH_STEP) * 5)) == 0:
         print("Saving checkpoint...")
         with open(PYBOY_CHECKPOINT_PATH, "wb") as f:
             base_game.save_state(f)
@@ -265,17 +280,24 @@ while True:
         print("Training on batch...")
         training_stats.append({"batch_id": run.frame_id/(30*BATCH_STEP), 
                                "score": score, 
-                               "score_loss": player_loss, 
-                               "score_abs_error_estimation_loss": player_abs_error_estimation_loss,
-                               "state_prediction_loss": outcome_learner_loss, 
-                               "uncertainty_loss": uncertainty_loss,
-                               "shallow_variety": shallow_variety, 
-                               "deep_variety": variety,
-                               "temperature": temperature,
-                               "uniqueness": uniqueness})
-        player_loss, uncertainty_loss, outcome_learner_loss, variety, shallow_variety, uniqueness, player_abs_error_estimation_loss = player.train(min_batch_size=MIN_BATCH_SIZE)
-            
-        if player_loss is None:
+                               "score_loss": first_order_losses[0].item() if first_order_losses is not None else 0.0,
+                               "score_error_loss": error_losses[0].item() if first_order_losses is not None else 0.0,
+                               "state_prediction_loss": understanding_loss.item() if first_order_losses is not None else 0.0,
+                               "state_prediction_error_loss": first_order_losses[3].item() if first_order_losses is not None else 0.0,
+                               "ordered_shallow_min_distances_actual": ordered_shallow_min_distances,
+                               "ordered_shallow_min_distances_loss": first_order_losses[1].item() if first_order_losses is not None else 0.0,
+                               "ordered_shallow_min_distances_error_loss": error_losses[1].item() if first_order_losses is not None else 0.0,
+                               "ordered_deep_min_distances_actual": ordered_deep_min_distances,
+                               "ordered_deep_min_distances_loss": first_order_losses[2].item() if first_order_losses is not None else 0.0,
+                               "ordered_deep_min_distances_error_loss": error_losses[2].item() if first_order_losses is not None else 0.0,
+                               "temperature": temperature})
+        first_order_losses, error_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = player.train(min_batch_size=None, lstm_batch_size=LSTM_BATCH_SIZE)
+        #if first_order_losses is not None:
+        #    print(f"Losses: Variety: {first_order_losses[0].item():.4f} (Err: {error_losses[0].item():.4f})\n Shallow Variety: {first_order_losses[1].item():.4f} (Err: {error_losses[1].item():.4f})\n Uniqueness: {first_order_losses[2].item():.4f} (Err: {error_losses[2].item():.4f})\n Score: {first_order_losses[3].item():.4f} (Err: {error_losses[3].item():.4f})\n Ordered Shallow Min Distances: {first_order_losses[4].item():.4f} (Err: {error_losses[4].item():.4f})\n Ordered Deep Min Distances: {first_order_losses[5].item():.4f} (Err: {error_losses[5].item():.4f})\n State Prediction: {first_order_losses[6].item():.4f} (Err: {error_losses[6].item():.4f})")
+
+        player.update_target_network(tau=TAU)
+
+        if first_order_losses is None:
             continue
 
         plot_stats(training_stats=training_stats, best_move_picked=run.best_move_picked, live_stats = live_stats)
@@ -287,6 +309,4 @@ while True:
         #state = None
         #action = None
         #reward = None
-
-        player.update_target_network(tau=TAU)
     

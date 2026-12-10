@@ -10,8 +10,8 @@ if is_ipython:
     from IPython import display
 
 training_stats = []
-n_plots = 11
-figure, (score_plot, loss_plot, loss_estimation_plot, surprise_plot, uncertainty_loss, shallow_variety_plot, deep_variety_plot, uniqueness_plot, temperature_plot, move_selection_plot, live_plot) = plt.subplots(nrows=n_plots, figsize=(8,6))
+n_plots = 3
+figure, _ = plt.subplots(nrows=n_plots, figsize=(9,6))
 # Set plot details here
 
 def plot_stats(training_stats, show_result=False, best_move_picked=None, live_stats=None):
@@ -22,6 +22,8 @@ def plot_stats(training_stats, show_result=False, best_move_picked=None, live_st
 
     training_stats = pd.DataFrame.from_records(index="batch_id", data=training_stats[-50:])
 
+    training_stats["score"] = (training_stats["score"] - training_stats["score"].mean()) / training_stats["score"].std()
+
     def plot_table(x: pd.DataFrame, 
                    subplot_id: int,
                    rolling_period: int = 10,
@@ -31,18 +33,14 @@ def plot_stats(training_stats, show_result=False, best_move_picked=None, live_st
         x.plot(ax=figure.axes[subplot_id],
                legend="lower left")
 
-    plot_table(training_stats[["score"]], subplot_id=0)
-    plot_table(training_stats[["score_loss"]], subplot_id=1)
-    plot_table(training_stats[["score_abs_error_estimation_loss"]], subplot_id=2)
-    plot_table(training_stats[["state_prediction_loss"]], subplot_id=3)
-    plot_table(training_stats[["uncertainty_loss"]], subplot_id=4)
-    plot_table(training_stats[["shallow_variety"]], subplot_id=5)
-    plot_table(training_stats[["deep_variety"]], subplot_id=6)
-    plot_table(training_stats[["uniqueness"]], subplot_id=7)
-    plot_table(training_stats[["temperature"]], subplot_id=8)
+    #for i, col in enumerate(training_stats.columns):
+    #    training_stats[col] = (training_stats[col] - training_stats[col].mean()) / training_stats[col].std()
+    plot_table(training_stats.drop(columns=["state_prediction_loss", "temperature", "score"]), subplot_id=0)
+    plot_table(training_stats[["state_prediction_loss"]], subplot_id=1)
+    plot_table(training_stats[["temperature", "score"]], subplot_id=2)
 
     x = pd.DataFrame(list([i[0][0].item() for i in best_move_picked]), columns=["best_move_picked"])
-    x["best_move_picked"].rolling(10, min_periods=2).mean().plot(ax=figure.axes[9])
+    # x["best_move_picked"].rolling(10, min_periods=2).mean().plot(ax=figure.axes[0], color="black", linestyle="--", label="best_move_picked")
 
     if len(live_stats) != 0:
         # figure 3: live stats
@@ -50,7 +48,7 @@ def plot_stats(training_stats, show_result=False, best_move_picked=None, live_st
         for i in live_stats.columns:
             live_stats[i] = live_stats[i].apply(lambda x: x.item())
             live_stats[i] = (live_stats[i] - live_stats[i].mean()) / live_stats[i].std()
-        plot_table(live_stats, subplot_id=10)
+        plot_table(live_stats, subplot_id=2)
 
     plt.pause(0.001)  # pause a bit so that plots are updated
     if is_ipython:
