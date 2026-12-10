@@ -36,3 +36,7 @@ location.py
 species.py
 image_input_processor.py
 CustomPyBoyGym.py
+
+# Benchmark raw outputs (summaries go in benchmarks/RESULTS.md)
+benchmarks/results/
+.pytest_cache/

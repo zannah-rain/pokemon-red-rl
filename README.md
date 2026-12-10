@@ -64,6 +64,21 @@ To start a fresh run, delete these files.
 
 Hyperparameters are constants at the top of [pokered.py](pokered.py). The objective weights are set in the `outputs=[...]` list passed to `Player.create_player`.
 
+## Benchmarking
+
+[benchmark.py](benchmark.py) measures how far an agent gets from a **fresh game** in a fixed number of decisions. It uses a temporary copy of the ROM with no save file, runs headless at unlimited speed with fixed seeds, and never writes checkpoints. Each seed runs in its own process.
+
+```bash
+# Policies: random (uniform buttons), frozen (play without training), learn (train from scratch, as pokered.py does)
+python benchmark.py run --name random-baseline --policy random --seeds 0 1 2 --decisions 20000
+python benchmark.py run --name old-checkpoint --policy frozen --checkpoint-dir . --seeds 0 1 2
+python benchmark.py summarize random-baseline old-checkpoint
+```
+
+It records unique map tiles visited, unique maps entered, party size, Pokédex counts, badges and the game-progress score every 500 decisions. Raw results go to `benchmarks/results/` (not committed), and summary tables are recorded in [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+
+Tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
+
 ## Project layout
 
 | File | Purpose |
@@ -75,6 +90,8 @@ Hyperparameters are constants at the top of [pokered.py](pokered.py). The object
 | [replay_memory.py](replay_memory.py) | Replay buffer |
 | [convolution.py](convolution.py), [self_attention.py](self_attention.py) | Network building blocks |
 | [plot_stats.py](plot_stats.py) | Live training plots |
+| [benchmark.py](benchmark.py) | Benchmark harness (fresh-game, fixed-budget runs) |
+| [tests/](tests/) | Unit tests |
 
 ## Status
 
