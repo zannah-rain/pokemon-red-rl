@@ -27,7 +27,7 @@ class Player:
                  json_info_path: Path,
                  gamma: float = 0.99,
                  uncertainty_gamma: float = 0.99,
-                 gamma_activation_epoch: int = 50) -> None:
+                 gamma_activation_samples: int = 50 * 1024) -> None:
 
         self.player_network: PlayerNetwork = player_network
 
@@ -54,8 +54,9 @@ class Player:
         self.gamma = gamma
         self.uncertainty_gamma = uncertainty_gamma
 
-        self.epoch = 0
-        self.gamma_activation_epoch = gamma_activation_epoch
+        self.epoch = 0  # Training steps taken
+        self.samples_trained = 0  # Transitions trained on, summed over training steps
+        self.gamma_activation_samples = gamma_activation_samples  # Future rewards are used once this many samples have been trained
 
         self.json_info_path = json_info_path
 
@@ -77,7 +78,7 @@ class Player:
                       player_net_internal_layer_size: int,
                       outputs: List[NamedNetworkOutputs],
                       json_info_path: Path,
-                      gamma_activation_epoch: int) -> "Player":
+                      gamma_activation_samples: int) -> "Player":
         player = PlayerNetwork(
                   buttons=buttons, 
                   n_allowed_inputs=n_allowed_inputs,
@@ -98,7 +99,7 @@ class Player:
                       memory=ReplayMemory(memory_size, checkpoint_path=memory_checkpoint_path),
                       gamma=gamma,
                       uncertainty_gamma=uncertainty_gamma,
-                      gamma_activation_epoch=gamma_activation_epoch,
+                      gamma_activation_samples=gamma_activation_samples,
                       json_info_path=json_info_path)
 
     def load_checkpoint(self) -> None:
@@ -117,7 +118,12 @@ class Player:
                 info = json.load(f)
                 self.player_network.epoch = info["epoch"]
                 self.epoch = info["epoch"]
-                self.gamma_activation_epoch = info["gamma_activation_epoch"]
+                # Older checkpoints counted training steps of 1,024 samples ("gamma_activation_epoch")
+                self.samples_trained = info.get("samples_trained", info["epoch"] * 1024)
+                if "gamma_activation_samples" in info:
+                    self.gamma_activation_samples = info["gamma_activation_samples"]
+                elif "gamma_activation_epoch" in info:
+                    self.gamma_activation_samples = info["gamma_activation_epoch"] * 1024
 
     def save_checkpoint(self) -> None:
         torch.save(self.player_network.state_dict(keep_vars=True), self.network_checkpoint_path)
@@ -126,7 +132,8 @@ class Player:
         with open(self.json_info_path, "w") as f:
             json.dump({
                 "epoch": self.epoch,
-                "gamma_activation_epoch": self.gamma_activation_epoch
+                "samples_trained": self.samples_trained,
+                "gamma_activation_samples": self.gamma_activation_samples
             }, f)
 
     def select_action(self, state: NetworkState, temperature: float, pick_best: bool = False):# -> Any | Tensor:
@@ -390,9 +397,9 @@ class Player:
 
         # No point including future rewards until target net isn't complete garbage
         # Multiplying by 1 - gamma makes the scale of the rewards invariant to gamma (undoing the sum of the infinite geometric series)
-        if self.epoch < self.gamma_activation_epoch:
+        if self.samples_trained < self.gamma_activation_samples:
             # Disable future rewards for initial training period to stabilise learning
-            print(f"Gamma not yet activated (epoch {self.epoch} / {self.gamma_activation_epoch})")
+            print(f"Gamma not yet activated ({self.samples_trained} / {self.gamma_activation_samples} samples trained)")
             outputs_q_values.append(reward_batch)  # Slight boost to reward to compensate for lack of future rewards
             outputs_q_values.append(ordered_shallow_min_distances.unsqueeze(1))
             outputs_q_values.append(ordered_deep_min_distances.unsqueeze(1))
@@ -444,6 +451,7 @@ class Player:
             return None, None, None, None, None
 
         self.epoch += 1
+        self.samples_trained += batch_size
 
         print("Training player network...")
         first_order_losses, error_estimation_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = self.combined_loss(batch_size=batch_size)

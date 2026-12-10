@@ -42,9 +42,17 @@ state_data = namedtuple("state_data", ["screen_data", "state_linear_features"])
 
 DEFAULT_ROM_PATH = Path("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb")
 
-LSTM_BATCH_SIZE = 128 * 8  # Important but very slow, so gradients are backpropagated through smaller batches
-MIN_BATCH_SIZE = 128 * 8
-BATCH_STEP = 128 * 8 # 1024 (Not every single step needed, as they are highly correlated and it's more fun to watch the bot play!)
+# Training schedule (issue #4): small batches often. Training costs ~30 ms per sample whatever the batch size, so
+# this gives ~66x more updates than the old 1,024-every-1,024 schedule for a replay ratio of 4.
+BATCH_SIZE = 64  # Transitions per training step
+TRAIN_EVERY = 16  # Decisions between training steps
+LEARNING_STARTS = 1024  # Stored transitions needed before training starts
+GAMMA_ACTIVATION_SAMPLES = 50 * 1024  # Samples trained before future rewards are used (the old 50 updates x 1,024); see issue #35
+CHECKPOINT_EVERY = 5 * 1024  # Decisions between checkpoint saves
+PLOT_EVERY = 1024  # Decisions between training-stats records / live plot redraws
+# The play-time LSTM state blend (issue #5) divides by a batch size; pinned to the old value so the smaller training
+# batch doesn't make that blending ~16x stronger. Remove when #5 is fixed.
+LSTM_STATE_BLEND_BATCH_SIZE = 1024
 GAMMA = 0.99
 UNCERTAINTY_GAMMA = 0.99
 EPS_START = 1
@@ -119,6 +127,11 @@ class Run:
     best_move_picked: deque = deque(maxlen=300)
 
 
+def should_train(decisions: int, memory_size: int) -> bool:
+    """Whether to run a training step after this many decisions, given the replay memory's size."""
+    return decisions % TRAIN_EVERY == 0 and memory_size >= max(LEARNING_STARTS, BATCH_SIZE)
+
+
 def create_player(config: RunConfig) -> Player:
     return Player.create_player(buttons=allowed_inputs,
                                 n_allowed_inputs=len(allowed_inputs),
@@ -135,7 +148,7 @@ def create_player(config: RunConfig) -> Player:
                                 uncertainty_gamma=UNCERTAINTY_GAMMA,
                                 player_net_internal_layer_size=PLAYER_NET_INTERNAL_LAYER_SIZE,
                                 json_info_path=config.checkpoint_dir / PLAYER_JSON_INFO_FILENAME,
-                                gamma_activation_epoch=50,
+                                gamma_activation_samples=GAMMA_ACTIVATION_SAMPLES,
                                 outputs=[
                                     #NamedNetworkOutputs(name="batch_variety", short_name="V", weight=0.05, abs_error_estimation_weight=0.1, train_weight=0.1, train_abs_error_estimation_weight=0.05),
                                     #NamedNetworkOutputs(name="batch_shallow_variety", short_name="SV", weight=0.05, abs_error_estimation_weight=0.1, train_weight=0.1, train_abs_error_estimation_weight=0.05),
@@ -215,7 +228,6 @@ def run(config: RunConfig = RunConfig()) -> None:
     training_stats = list()
     live_stats = deque(maxlen=500)
 
-    intermediate_results_buffer = deque(maxlen=MIN_BATCH_SIZE * 8)
 
     while config.max_decisions is None or decisions_made < config.max_decisions:
         run.frame_id += 1
@@ -304,12 +316,12 @@ def run(config: RunConfig = RunConfig()) -> None:
             mem_change = (run.current_internal_state.lstm_cell_state.detach() - current_internal_network_state.lstm_cell_state.detach()).abs().mean().item()
 
             # Only update changes to internal state proportionally to the average time between transitions sampled from memory
-            average_time_between_memory_samples = max(1, len(player.memory.memory) / LSTM_BATCH_SIZE)
+            average_time_between_memory_samples = max(1, len(player.memory.memory) / LSTM_STATE_BLEND_BATCH_SIZE)
             run.current_internal_state = InternalNetworkState(lstm_hidden_state=current_internal_network_state.lstm_hidden_state.detach() / average_time_between_memory_samples + run.current_internal_state.lstm_hidden_state.detach() * (1 - 1 / average_time_between_memory_samples),
                                                                lstm_cell_state=current_internal_network_state.lstm_cell_state.detach() / average_time_between_memory_samples + run.current_internal_state.lstm_cell_state.detach() * (1 - 1 / average_time_between_memory_samples))
             run.best_move_picked.append(this_best_move_picked)
 
-        if (decisions_since_last_training > MIN_BATCH_SIZE) and (decisions_since_last_training % 25 == 0):
+        if (decisions_since_last_training > LEARNING_STARTS) and (decisions_since_last_training % 25 == 0):
             # TODO: Do not compare this record against itself
             # This is very slooooow
             # intermediate_results_buffer.append(current_intermediate_results)
@@ -337,16 +349,15 @@ def run(config: RunConfig = RunConfig()) -> None:
                                             score=score, train_steps=player.epoch))
 
         decisions_since_last_training += 1
-        if config.save_checkpoints and (decisions_since_last_training % (max(MIN_BATCH_SIZE, BATCH_STEP) * 5)) == 0:
+        if config.save_checkpoints and (decisions_since_last_training % CHECKPOINT_EVERY) == 0:
             print("Saving checkpoint...")
             with open(config.game_state_path, "wb") as f:
                 base_game.save_state(f)
             player.save_checkpoint()
             torch.save(player.memory.memory, config.memory_path)
 
-        if config.policy == "learn" and decisions_since_last_training % BATCH_STEP == 0:
-            print("Training on batch...")
-            training_stats.append({"batch_id": run.frame_id/(30*BATCH_STEP),
+        if config.policy == "learn" and decisions_since_last_training % PLOT_EVERY == 0:
+            training_stats.append({"batch_id": run.frame_id/(30*PLOT_EVERY),
                                    "score": score,
                                    "score_loss": first_order_losses[0].item() if first_order_losses is not None else 0.0,
                                    "score_error_loss": error_losses[0].item() if first_order_losses is not None else 0.0,
@@ -359,7 +370,10 @@ def run(config: RunConfig = RunConfig()) -> None:
                                    "ordered_deep_min_distances_loss": first_order_losses[2].item() if first_order_losses is not None else 0.0,
                                    "ordered_deep_min_distances_error_loss": error_losses[2].item() if first_order_losses is not None else 0.0,
                                    "temperature": temperature})
-            first_order_losses, error_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = player.train(batch_size=LSTM_BATCH_SIZE)
+
+        if config.policy == "learn" and should_train(decisions_since_last_training, len(player.memory)):
+            print("Training on batch...")
+            first_order_losses, error_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = player.train(batch_size=BATCH_SIZE)
             #if first_order_losses is not None:
             #    print(f"Losses: Variety: {first_order_losses[0].item():.4f} (Err: {error_losses[0].item():.4f})\n Shallow Variety: {first_order_losses[1].item():.4f} (Err: {error_losses[1].item():.4f})\n Uniqueness: {first_order_losses[2].item():.4f} (Err: {error_losses[2].item():.4f})\n Score: {first_order_losses[3].item():.4f} (Err: {error_losses[3].item():.4f})\n Ordered Shallow Min Distances: {first_order_losses[4].item():.4f} (Err: {error_losses[4].item():.4f})\n Ordered Deep Min Distances: {first_order_losses[5].item():.4f} (Err: {error_losses[5].item():.4f})\n State Prediction: {first_order_losses[6].item():.4f} (Err: {error_losses[6].item():.4f})")
 
@@ -368,7 +382,7 @@ def run(config: RunConfig = RunConfig()) -> None:
             if first_order_losses is None:
                 continue
 
-            if config.plot:
+            if config.plot and decisions_since_last_training % PLOT_EVERY == 0:
                 plot_stats(training_stats=training_stats, best_move_picked=run.best_move_picked, live_stats = live_stats)
 
             # Invalidate current state after training, otherwise the bulk of learning is done because of adjustments to the score from a learning loop!
