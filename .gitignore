@@ -1,6 +1,38 @@
-*.png
+# Game ROMs and save data (copyrighted: never commit these)
+roms/
 *.gb
-*.json
-*.pyc
-*.pkl
+*.gbc
 *.ram
+*.sav
+*.state
+
+# Training checkpoints and run state (large, machine-specific)
+*.pkl
+*.pt
+player_network_info.json
+
+# Python / tooling
+__pycache__/
+*.pyc
+.venv/
+venv/
+.vscode/
+.idea/
+
+# Local experiments and assets not part of the published project
+*.png
+*.json
+Agents/
+Locations/
+Species/
+Sprites/
+Mind/
+AISettings/
+app.py
+agent.py
+action.py
+world.py
+location.py
+species.py
+image_input_processor.py
+CustomPyBoyGym.py
