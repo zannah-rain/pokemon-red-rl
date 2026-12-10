@@ -1,0 +1,47 @@
+# Benchmarking
+
+Harness: [benchmark.py](../../benchmark.py) (issue #32). Results log: [benchmarks/RESULTS.md](../../benchmarks/RESULTS.md).
+
+## Runs are fully deterministic per seed (verified 2026-12-10)
+
+The same seed gives **byte-identical metric CSVs** (all columns except `wall_seconds`). Different seeds give
+different results. Checked for:
+- `random` policy: 2 seeds × 2,000 decisions, each run twice.
+- `learn` policy: 2 seeds × 2,100 decisions, each run twice. This includes the first training step at decision 2,048.
+  A third, separate run of seed 0 also matched.
+
+Why it works: the emulator is deterministic given its inputs, and `pokered.run()` seeds `random`, `numpy` and `torch`
+when `RunConfig.seed` is set. Each seed runs in a separate process with a fixed thread count (`--threads`, default 4).
+
+**Implications:**
+- Differences between two runs with the same seed come from code changes, not noise. A change that should not alter
+  behaviour (a refactor) can be verified by comparing CSVs from the same seed.
+- Run-to-run variation only comes from **different seeds**, so judge changes across several seeds (3 is the agreed
+  default), never from one seed.
+- Determinism has only been checked on this machine (CPU, torch 2.1, 4 threads). GPU or a different thread count may
+  break exact reproducibility.
+
+## Learning runs need ~9 GB RAM each, so run seeds one at a time (measured 2026-12-10)
+
+A single `learn` worker uses ~0.7 GB while playing, then peaks at **~9.3 GB during a training step** (batch 1,024),
+measured as Windows commit charge sampled every 5 s. Running two `learn` seeds at once exceeded the machine's commit
+limit (25.6 GB, of which ~12 GB was used by other programs). Both workers died silently mid-run, and another failed
+at `import torch` with `WinError 1455: The paging file is too small`. The harness therefore defaults to
+`--max-parallel 1` for `learn`. The spike is very likely the unused gradient loop in issue #6; re-measure after fixing it.
+
+## Timings (this machine, 2026-12-10)
+
+- `random` policy: ~2,000 decisions per 28 s (~70 decisions/s with metric logging), so ~5 min per 20,000-decision seed.
+- `learn` policy: 2,100 decisions in ~83–108 s, including one training step of ~45–60 s. A 20,000-decision seed has
+  18 training steps (the first is at decision 2,048, because training needs 1,024 stored transitions and only checks
+  every 1,024 decisions).
+- The training step was ~73 s when measured on synthetic data with other load present.
+
+## Random-agent reference points (seed 0, fresh game)
+
+A uniformly random agent:
+- leaves Oak's intro and first moves at decisions ~196–264 (3 seeds)
+- has a starter Pokémon by decision 10,000
+- reaches Route 1 by 20,000 (361 unique tiles, 6 maps)
+
+These came from a standalone script before the harness existed. The harness baseline in RESULTS.md supersedes them.
