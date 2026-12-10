@@ -27,7 +27,14 @@ A single `learn` worker uses ~0.7 GB while playing, then peaks at **~9.3 GB duri
 measured as Windows commit charge sampled every 5 s. Running two `learn` seeds at once exceeded the machine's commit
 limit (25.6 GB, of which ~12 GB was used by other programs). Both workers died silently mid-run, and another failed
 at `import torch` with `WinError 1455: The paging file is too small`. The harness therefore defaults to
-`--max-parallel 1` for `learn`. The spike is very likely the unused gradient loop in issue #6; re-measure after fixing it.
+`--max-parallel 1` for `learn`.
+
+**What the memory is (measured 2026-12-10, correcting an earlier guess):** I first attributed the spike mostly to the
+unused gradient loop in issue #6. Measuring showed that was wrong. Peak memory grows roughly **in proportion to batch
+size** (~7.6 MB per sample before #6, ~6 MB after), so it's mostly the batched forward/backward pass. The #6 loop
+accounted for only ~20% (batch 256: 1.94 GB → 1.52 GB). Smaller training batches (issue #4) are what bring memory
+down. Measured with a one-step script on synthetic data, reading the process's peak commit
+(`K32GetProcessMemoryInfo`), one fresh process per measurement.
 
 ## Timings (this machine, 2026-12-10)
 

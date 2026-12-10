@@ -359,7 +359,7 @@ def run(config: RunConfig = RunConfig()) -> None:
                                    "ordered_deep_min_distances_loss": first_order_losses[2].item() if first_order_losses is not None else 0.0,
                                    "ordered_deep_min_distances_error_loss": error_losses[2].item() if first_order_losses is not None else 0.0,
                                    "temperature": temperature})
-            first_order_losses, error_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = player.train(min_batch_size=None, lstm_batch_size=LSTM_BATCH_SIZE)
+            first_order_losses, error_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = player.train(batch_size=LSTM_BATCH_SIZE)
             #if first_order_losses is not None:
             #    print(f"Losses: Variety: {first_order_losses[0].item():.4f} (Err: {error_losses[0].item():.4f})\n Shallow Variety: {first_order_losses[1].item():.4f} (Err: {error_losses[1].item():.4f})\n Uniqueness: {first_order_losses[2].item():.4f} (Err: {error_losses[2].item():.4f})\n Score: {first_order_losses[3].item():.4f} (Err: {error_losses[3].item():.4f})\n Ordered Shallow Min Distances: {first_order_losses[4].item():.4f} (Err: {error_losses[4].item():.4f})\n Ordered Deep Min Distances: {first_order_losses[5].item():.4f} (Err: {error_losses[5].item():.4f})\n State Prediction: {first_order_losses[6].item():.4f} (Err: {error_losses[6].item():.4f})")
 
