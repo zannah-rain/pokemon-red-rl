@@ -12,6 +12,16 @@ import time
 import json
 
 
+def _to_device(value, device):
+    """Move tensors to device, recursing into (named) tuples such as Transition and state_data."""
+    if isinstance(value, torch.Tensor):
+        return value.to(device)
+    if isinstance(value, tuple):
+        moved = [_to_device(v, device) for v in value]
+        return type(value)(*moved) if hasattr(value, "_fields") else tuple(moved)
+    return value
+
+
 class Player:
 
     def __init__(self, 
@@ -45,7 +55,7 @@ class Player:
         self.memory = memory
         self.memory_checkpoint_path = memory_checkpoint_path
 
-        self.target_network: PlayerNetwork = player_network.copy()
+        self.target_network: PlayerNetwork = player_network.copy().to(device)  # copy() builds the network on the CPU
         self.target_checkpoint_path = target_checkpoint_path
 
         self.device = device
@@ -104,15 +114,15 @@ class Player:
 
     def load_checkpoint(self) -> None:
         if self.network_checkpoint_path.exists():
-            self.player_network.load_state_dict(torch.load(self.network_checkpoint_path))
+            self.player_network.load_state_dict(torch.load(self.network_checkpoint_path, map_location=self.device))
             if not self.target_checkpoint_path.exists():
-                self.target_network.load_state_dict(torch.load(self.network_checkpoint_path))
+                self.target_network.load_state_dict(torch.load(self.network_checkpoint_path, map_location=self.device))
         if self.optimizer_checkpoint_path.exists():
-            self.optimizer.load_state_dict(torch.load(self.optimizer_checkpoint_path))
+            self.optimizer.load_state_dict(torch.load(self.optimizer_checkpoint_path, map_location=self.device))
         if self.memory_checkpoint_path.exists():
             self.memory.load_checkpoint()
         if self.target_checkpoint_path.exists():
-            self.target_network.load_state_dict(torch.load(self.target_checkpoint_path))
+            self.target_network.load_state_dict(torch.load(self.target_checkpoint_path, map_location=self.device))
         if self.json_info_path.exists():
             with open(self.json_info_path, "r") as f:
                 info = json.load(f)
@@ -169,7 +179,8 @@ class Player:
     def combined_loss(self, batch_size: int):
         print("Sampling from replay memory...")
 
-        transitions = self.memory.sample(batch_size)
+        # Replay memory is kept on the CPU; move the sampled transitions to the training device once (issue #11)
+        transitions = [_to_device(t, self.device) for t in self.memory.sample(batch_size)]
         # Transpose the batch (see https://stackoverflow.com/a/19343/3343043 for
         # detailed explanation). This converts batch-array of Transitions
         # to Transition of batch-arrays.
@@ -339,8 +350,8 @@ class Player:
             ordered_deep_min_distances = torch.cdist(intermediate_results.initial_embedding.detach().flatten(1), intermediate_results.initial_embedding.detach().flatten(1), p=1).cummin(dim=1)[0].diag(diagonal=-1)
             ordered_shallow_min_distances = (ordered_shallow_min_distances - ordered_shallow_min_distances.mean()) / (ordered_shallow_min_distances.std() + 1e-6)  # TODO consider if normalizing is beneficial
             ordered_deep_min_distances = (ordered_deep_min_distances - ordered_deep_min_distances.mean()) / (ordered_deep_min_distances.std() + 1e-6)
-            ordered_shallow_min_distances = torch.cat((torch.zeros(1), ordered_shallow_min_distances))
-            ordered_deep_min_distances = torch.cat((torch.zeros(1), ordered_deep_min_distances))
+            ordered_shallow_min_distances = torch.cat((torch.zeros(1, device=self.device), ordered_shallow_min_distances))
+            ordered_deep_min_distances = torch.cat((torch.zeros(1, device=self.device), ordered_deep_min_distances))
 
             # The total of these is now normalised to mean 0 and sd 1 across the batch
             # batch_variety = (batch_variety_raw - batch_variety_raw.mean()) / batch_variety_raw.std()  # Very naive normalisation to get it roughly to the same scale as the other exploratory objective

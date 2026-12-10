@@ -69,8 +69,16 @@ TARGET_CHECKPOINT_FILENAME = "target.pkl"
 PYBOY_CHECKPOINT_FILENAME = "game.pkl"
 MEMORY_CHECKPOINT_FILENAME = "memory.pkl"
 
-# if GPU is to be used
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def resolve_device(name: str) -> torch.device:
+    """"auto" = CUDA if available, else CPU; otherwise "cpu" or "cuda"."""
+    if name == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(name)
+
+
+def to_cpu_state(state: "state_data") -> "state_data":
+    """Replay memory lives in CPU RAM whatever device the networks use (issue #11)."""
+    return state_data(screen_data=state.screen_data.cpu(), state_linear_features=state.state_linear_features.cpu())
 
 allowed_input = namedtuple("allowedinput", ("name", "input", "release"))
 allowed_inputs = [
@@ -104,6 +112,7 @@ class RunConfig:
     seed: Optional[int] = None
     policy: str = "learn"  # "learn": play and train; "frozen": play without training; "random": uniform random buttons
     plot: bool = True
+    device: str = "auto"  # "auto" (CUDA if available), "cpu" or "cuda". Networks and training run here; replay memory stays on the CPU
     save_cartridge_ram_on_exit: bool = True  # Only relevant when max_decisions ends the run
     on_decision: Optional[Callable[["DecisionInfo"], None]] = None
 
@@ -133,6 +142,7 @@ def should_train(decisions: int, memory_size: int) -> bool:
 
 
 def create_player(config: RunConfig) -> Player:
+    device = resolve_device(config.device)
     return Player.create_player(buttons=allowed_inputs,
                                 n_allowed_inputs=len(allowed_inputs),
                                 extra_linear_features=5,
@@ -180,15 +190,16 @@ def run(config: RunConfig = RunConfig()) -> None:
     if config.plot:
         from plot_stats import plot_stats  # Imported here: creating the figure at import time isn't wanted in headless runs
 
+    device = resolve_device(config.device)
     player = create_player(config)
     player.load_checkpoint()
 
     if len(player.memory.memory) > 0:
         run = Run(steps_done=len(player.memory.memory),
-                  current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory.memory[-1].lstm_initial_hidden_state, lstm_cell_state=player.memory.memory[-1].lstm_initial_cell_state))
+                  current_internal_state=InternalNetworkState(lstm_hidden_state=player.memory.memory[-1].lstm_initial_hidden_state.to(device), lstm_cell_state=player.memory.memory[-1].lstm_initial_cell_state.to(device)))
     else:
         run = Run(steps_done=0,
-                  current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE]), lstm_cell_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE])))
+                  current_internal_state=InternalNetworkState(lstm_hidden_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE], device=device), lstm_cell_state=torch.zeros([1, 1, PLAYER_NET_INTERNAL_LAYER_SIZE], device=device)))
 
     screen = bot_interface.screen()
     # screen_data = np.moveaxis(screen.screen_ndarray(), [2], [0])
@@ -280,7 +291,7 @@ def run(config: RunConfig = RunConfig()) -> None:
         prior_state = state
 
         if action is None:
-            state_action = torch.tensor([0])
+            state_action = torch.tensor([0], device=device)
         else:
             state_action = action
         state = state_data(screen_data=torch.tensor(data=screen_data.astype(np.int16), dtype=torch.int, device=device).unsqueeze(0).unsqueeze(0),
@@ -301,14 +312,15 @@ def run(config: RunConfig = RunConfig()) -> None:
             reward = score - prior_score
             # reward = score  # Maybe lstm can handle this better
             if action is not None:
-                player.memory.push(prior_state, action, state, torch.tensor([[reward]], dtype=torch.float), run.current_internal_state.lstm_hidden_state, run.current_internal_state.lstm_cell_state)
+                player.memory.push(to_cpu_state(prior_state), action.cpu(), to_cpu_state(state), torch.tensor([[reward]], dtype=torch.float),
+                                   run.current_internal_state.lstm_hidden_state.cpu(), run.current_internal_state.lstm_cell_state.cpu())
 
         # Make decision on next action
         temperature = EPS_END + (EPS_START - EPS_END) * math.exp(-1. * run.steps_done / EPS_DECAY)
         run.steps_done += 1
 
         if config.policy == "random":
-            action = torch.randint(0, len(allowed_inputs), (1, 1))
+            action = torch.randint(0, len(allowed_inputs), (1, 1), device=device)
         else:
             current_network_state = NetworkState(state=state, internal_network_state=run.current_internal_state)
 

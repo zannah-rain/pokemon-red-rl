@@ -27,4 +27,4 @@ class ReplayMemory(object):
 
     def load_checkpoint(self):
         if self.checkpoint_path.exists():
-            self.memory = torch.load(self.checkpoint_path)
+            self.memory = torch.load(self.checkpoint_path, map_location="cpu")  # Replay memory always lives on the CPU
