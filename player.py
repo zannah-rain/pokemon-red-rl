@@ -22,6 +22,23 @@ def _to_device(value, device):
     return value
 
 
+def action_probabilities(q: torch.Tensor, temperature: float) -> torch.Tensor:
+    """Softmax over standardised action values.
+
+    Each row of q is standardised across actions ((q - mean) / std), so the result doesn't depend on the scale or
+    offset of the values (including their sign), then divided by the temperature. Higher temperature means more
+    random; as the temperature approaches 0 this approaches always picking the best action. If all values in a row
+    are equal, the result is uniform.
+    """
+    z = (q - q.mean(dim=1, keepdim=True)) / (q.std(dim=1, keepdim=True, unbiased=False) + 1e-6)
+    return F.softmax(z / temperature, dim=1)
+
+
+def sample_action(q: torch.Tensor, temperature: float) -> torch.Tensor:
+    """Sample one action per row from action_probabilities (a single sampling step). Returns shape [rows, 1]."""
+    return torch.multinomial(action_probabilities(q, temperature), 1)
+
+
 class Player:
 
     def __init__(self, 
@@ -168,9 +185,7 @@ class Player:
             #    Q_normalised = Q_normalised - Q_normalised.min()
             #    Q_temp = F.gumbel_softmax(Q_normalised, tau=temperature, hard=True)
             #else:
-            Q_temp = F.gumbel_softmax(self.Q_estimates / self.Q_estimates.max(), tau=temperature, hard=False)
-            # Q_temp = F.gumbel_softmax(self.Q_estimates, tau=temperature, hard=False)
-            chosen_option = torch.multinomial(Q_temp, 1)
+            chosen_option = sample_action(self.Q_estimates, temperature)
 
             best_move_picked = (chosen_option == self.Q_estimates.max(1)[1].view(1, 1))
 
