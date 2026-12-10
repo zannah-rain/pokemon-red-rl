@@ -95,6 +95,8 @@ class PlayerNetwork(torch.nn.Module):
         #self.batch_norm_1 = nn.BatchNorm2d(64)
         # 62k trainable parameters for 64x18x20 input, outputting 64x18x20
         self.conv_1 = Convolution(input_channels=64, output_channels=128, kernel_size=3, activation_function=self.activation_function)
+        # 1x1 projection so the tile embedding (64 channels) can be the residual path around conv_1 (128 channels)
+        self.conv_1_skip = nn.Conv2d(in_channels=64, out_channels=128, kernel_size=1)
         self.conv_1_norm = nn.LayerNorm([128, 18, 20])
         self.max_pool_1 = nn.AvgPool2d(kernel_size=(2, 2), stride=(2, 2))  # Shrinks it to 128x9x10 while preserving more info than max pooling (We aren't dealing with sparse activations like in typical image tasks)
         # self.max_pool_1 = nn.MaxPool2d(kernel_size=(2, 2), stride=(2, 2))  # Shrinks it to 50x9x10
@@ -209,7 +211,9 @@ class PlayerNetwork(torch.nn.Module):
 
         # x = self.batch_norm_1(embedding)
         convolution_1 = self.conv_1(embedding)
-        x = x + self.dropout(convolution_1)  # Linking too! Woo!
+        # Residual from the embedding, not from x: x is the raw tile-ID grid, and adding it would inject tile
+        # numbers (0-383) as if they were magnitudes (issue #1)
+        x = self.conv_1_skip(embedding) + self.dropout(convolution_1)
         x = self.conv_1_norm(x)
         # x = self.norm_1(x)
         x = self.max_pool_1(x)
