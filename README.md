@@ -13,7 +13,7 @@ This is a personal research project. It is still in progress and is not a polish
 
 **Network** ([player_network.py](player_network.py))
 - A learned embedding for each tile ID, followed by three residual convolution blocks with average pooling. This produces a 512-dimensional image encoding.
-- Fully connected layers, a self-attention layer and an LSTM to carry memory between decisions.
+- Fully connected layers and an LSTM to carry memory between decisions.
 - One Q-value head *per objective*. Each Q head has a twin head that estimates how wrong that Q value tends to be, and this uncertainty estimate is used as an optimism bonus to drive exploration.
 - A decoder that predicts the next screen's tile embeddings from the internal state and the chosen button (a learned world model).
 
@@ -88,7 +88,7 @@ Tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
 | [player_network.py](player_network.py) | Neural network definition |
 | [calculate_score.py](calculate_score.py) | Game-progress score from RAM |
 | [replay_memory.py](replay_memory.py) | Replay buffer |
-| [convolution.py](convolution.py), [self_attention.py](self_attention.py) | Network building blocks |
+| [convolution.py](convolution.py) | Network building block |
 | [plot_stats.py](plot_stats.py) | Live training plots |
 | [benchmark.py](benchmark.py) | Benchmark harness (fresh-game, fixed-budget runs) |
 | [tests/](tests/) | Unit tests |
