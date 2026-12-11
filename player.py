@@ -39,6 +39,27 @@ def sample_action(q: torch.Tensor, temperature: float) -> torch.Tensor:
     return torch.multinomial(action_probabilities(q, temperature), 1)
 
 
+def scale_reward(reward: torch.Tensor) -> torch.Tensor:
+    """Fixed, sign-preserving compression of the score change: sign(r) * log(1 + |r|) (issue #9).
+
+    Replaces per-batch standardisation, which turned zero rewards negative, inflated rare spikes and gave the same
+    transition a different target depending on the rest of its batch. 0 -> 0, +1 -> 0.69, +10 -> 2.4, +370 -> 5.9.
+    """
+    return torch.sign(reward) * torch.log1p(reward.abs())
+
+
+def abs_error_target(error: torch.Tensor, next_error: torch.Tensor, gamma: float, future_active: bool) -> torch.Tensor:
+    """Target for an uncertainty (abs error) head (issue #8).
+
+    Scaled like the Q targets, (1 - gamma) * e + gamma * e', so a constant per-step error e settles at e rather than
+    e / (1 - gamma) (~100x at gamma 0.99). Before future rewards are switched on, the target is just e, matching the
+    Q targets.
+    """
+    if not future_active:
+        return error
+    return (1 - gamma) * error + gamma * next_error
+
+
 class Player:
 
     def __init__(self, 
@@ -271,11 +292,7 @@ class Player:
 
         print("Rescaling rewards...")
 
-        # The total of this is normalised now, not each individual component
-        if reward_batch.std() != 0:
-            reward_batch = (reward_batch - reward_batch.mean()) / reward_batch.std()
-        else:
-            reward_batch = reward_batch - reward_batch.mean()
+        reward_batch = scale_reward(reward_batch)  # Fixed scale, independent of the rest of the batch (#9)
 
         print("Re-running network forward pass for batch... (Might be mostly done already above?)")
         start_time = time.time()
@@ -427,7 +444,8 @@ class Player:
 
         # No point including future rewards until target net isn't complete garbage
         # Multiplying by 1 - gamma makes the scale of the rewards invariant to gamma (undoing the sum of the infinite geometric series)
-        if self.samples_trained < self.gamma_activation_samples:
+        future_active = self.samples_trained >= self.gamma_activation_samples
+        if not future_active:
             # Disable future rewards for initial training period to stabilise learning
             print(f"Gamma not yet activated ({self.samples_trained} / {self.gamma_activation_samples} samples trained)")
             outputs_q_values.append(reward_batch)  # Slight boost to reward to compensate for lack of future rewards
@@ -453,12 +471,11 @@ class Player:
             outputs_losses.append(score_criterion(gathered_outputs[i], outputs_q_values[i]) / batch_size)
 
         # Compute expected Q values for the abs error estimation output
-        row_wise_score_criterion = nn.SmoothL1Loss(reduction="none")
         outputs_abs_error_q_values = list()
         for i in range(len(self.player_network.outputs_info)):
-            outputs_abs_error_q_values.append(
-                row_wise_score_criterion(gathered_outputs_target_net[i], outputs_q_values[i]).abs().detach().squeeze() + output_next_state_values_abs_error_estimations[i].unsqueeze(1).squeeze().detach() * self.uncertainty_gamma
-            )
+            error = (gathered_outputs_target_net[i] - outputs_q_values[i]).abs().detach().squeeze(1)
+            outputs_abs_error_q_values.append(abs_error_target(error, output_next_state_values_abs_error_estimations[i].detach(),
+                                                               self.uncertainty_gamma, future_active))
 
         # Compute Huber loss for estimating the abs error of first order outputs
         outputs_abs_error_losses = list()

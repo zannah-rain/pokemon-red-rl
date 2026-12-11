@@ -8,6 +8,23 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #8 + #9: fixed reward scale (symlog) and correctly scaled uncertainty targets (`fix/8-9-reward-scaling`), GPU
+
+- **Command:** `benchmark.py run --name fix89-learn --policy learn` (3 × 40k, defaults).
+- **Result: passes by a wide margin.** Every seed beats the reference's best on tiles AUC (256–319 vs ≤192). All 3
+  seeds got a Pokémon, the first by decision 3,491–16,673. This is the largest improvement of any change so far.
+- **Size of the uncertainty bonus** (last 10k decisions, from the per-decision log): it is 8–10% of the action score,
+  against 23–81% in the reference. The score head's uncertainty is now about the size of the score estimate itself,
+  against up to 25× before.
+- **Open problem (pre-existing):** once future rewards switch on (~decision 13,800), the score estimate keeps growing
+  past what the rewards can support (seed 0 reaches ~100, while a symlog reward is at most ~6). Tracked separately.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ref40k-main | 3 | 186 (157–211) | 4 (3–4) | 2/3 | 26478 (20577–32378) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 145 (121–192) | 34.0 (33.3–34.4) |
+| fix89-learn | 3 | 421 (393–473) | 5 (5–6) | 3/3 | 9267 (3491–16673) | 3 (2–4) | 0 (0–0) | 376 (373–378) | 290 (256–319) | 35.6 (35.5–35.7) |
+
+
 ## 2026-12-11 · **Reference: 3 × 40,000 on `main`** (after #6, #4, #11, #36, #7, #3, #2, #1, #43), GPU
 
 - **Command:** `benchmark.py run --name ref40k-main --policy learn` (defaults: seeds 0 1 2, 40,000 decisions, GPU,
