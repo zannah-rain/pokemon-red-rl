@@ -8,6 +8,36 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #2 remove batch-mixing self-attention (`fix/2-remove-batch-attention`, on top of #3), GPU
+
+- **Command:** `benchmark.py run --name fix2-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
+- **Mixed result, merged with the owner's approval:**
+  - Final tiles 334 (283–402) are in #3's range, and 402 is the best seed so far.
+  - Pokémon 3/3 and score 374 are better than #3's.
+  - Tiles AUC 182 (146–211) is below #3's range, so early exploration is slower.
+  - It ran 20% faster.
+
+## 2026-12-11 · #3 action selection: standardised softmax, one sampling step, temperature 1 → 0.1 (`fix/3-action-selection`), GPU
+
+- **Command:** `benchmark.py run --name fix3-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
+- **Mixed result, merged with the owner's approval:**
+  - Tiles AUC 224 (202–235) beats #7's 212 (177–256).
+  - Unique maps 4, 3, 6 against #7's 5, 5, 5: one seed stayed in 3 maps.
+
+## 2026-12-11 · #1 encoder residual (`fix/1-encoder-residual`, on top of #3), GPU: **not merged**
+
+- **Command:** `benchmark.py run --name fix1-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
+- **Failed the exploration rule:** tiles AUC 140 (119–176) and final tiles 203 (146–272), every seed below #3's worst.
+  Better game progress: Pokémon 3/3, Pokédex seen 3, score 373.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fix7-gpu-learn | 3 | 343 (316–382) | 5 (5–5) | 2/3 | 12067 (11755–12379) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 212 (177–256) | 18.7 (18.6–18.8) |
+| fix3-gpu-learn | 3 | 329 (271–376) | 4 (3–6) | 2/3 | 9382 (4755–14010) | 2 (0–4) | 0 (0–0) | 250 (0–377) | 224 (202–235) | 21.0 (20.7–21.2) |
+| fix1-gpu-learn | 3 | 203 (146–272) | 5 (4–5) | 3/3 | 8730 (6434–13048) | 3 (2–4) | 0 (0–0) | 373 (371–377) | 140 (119–176) | 22.2 (22.1–22.4) |
+| fix2-gpu-learn | 3 | 334 (283–402) | 4 (4–5) | 3/3 | 9031 (4248–14771) | 2 (2–2) | 0 (0–0) | 374 (371–376) | 182 (146–211) | 16.8 (16.7–16.9) |
+
+
 ## 2026-12-11 · #7 target network in eval mode (`fix/7-target-eval`, `d73d5c5`), GPU
 
 - **Command:** `python .worktrees/fix-7/benchmark.py run --name fix7-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
