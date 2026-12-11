@@ -56,6 +56,9 @@ class Player:
         self.memory_checkpoint_path = memory_checkpoint_path
 
         self.target_network: PlayerNetwork = player_network.copy().to(device)  # copy() builds the network on the CPU
+        # The target network only provides training targets, so it always runs in eval mode (no dropout or
+        # random RReLU slopes); otherwise every bootstrap target, novelty distance and prediction target is noisy.
+        self.target_network.eval()
         self.target_checkpoint_path = target_checkpoint_path
 
         self.device = device
@@ -134,6 +137,7 @@ class Player:
                     self.gamma_activation_samples = info["gamma_activation_samples"]
                 elif "gamma_activation_epoch" in info:
                     self.gamma_activation_samples = info["gamma_activation_epoch"] * 1024
+        self.target_network.eval()
 
     def save_checkpoint(self) -> None:
         torch.save(self.player_network.state_dict(keep_vars=True), self.network_checkpoint_path)
@@ -542,3 +546,4 @@ class Player:
         for key in policy_net_state_dict:
             target_net_state_dict[key] = policy_net_state_dict[key]*tau + target_net_state_dict[key]*(1-tau)  # TODO alternative objectives don't need this?
         self.target_network.load_state_dict(target_net_state_dict)
+        self.target_network.eval()
