@@ -155,10 +155,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
         return 1
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # A training step at batch 1,024 peaks at ~9 GB of memory, roughly in proportion to batch size (see
-    # docs/knowledge/benchmarking.md), so learning seeds run one at a time by default; running several at once
-    # can exhaust memory and kill the workers.
-    max_parallel = args.max_parallel or (1 if args.policy == "learn" else len(args.seeds))
+    # Since #4 (training batch 64), a learning worker peaks at ~1.5 GB, so all seeds run at once by default (see
+    # docs/knowledge/benchmarking.md). Lower --max-parallel if memory is short: workers that run out die silently.
+    max_parallel = args.max_parallel or len(args.seeds)
 
     pending = list(args.seeds)
     running = []
@@ -284,8 +283,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_run.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p_run.add_argument("--overwrite", action="store_true")
     p_run.add_argument("--max-parallel", type=int, default=None,
-                       help="Seeds to run at once (default: 1 for learn, which peaks at ~9 GB RAM per training step; "
-                            "all seeds otherwise)")
+                       help="Seeds to run at once (default: all; a learn worker peaks at ~1.5 GB RAM)")
 
     p_worker = sub.add_parser("worker", help=argparse.SUPPRESS)
     add_common(p_worker)
