@@ -76,6 +76,21 @@ def resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
+
+def configure_determinism(device: torch.device) -> None:
+    """Make CUDA training as repeatable as PyTorch allows (issue #36). Call before any CUDA work.
+
+    Bilinear nn.Upsample in the decoder has no deterministic CUDA backward, so warn_only=True: PyTorch warns
+    once and uses the non-deterministic kernel there. Same-seed GPU runs can therefore still differ slightly.
+    CPU runs are already deterministic and are left alone.
+    """
+    if device.type != "cuda":
+        return
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # Must be set before cuBLAS initialises
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = True
+    torch.use_deterministic_algorithms(True, warn_only=True)
+
 def to_cpu_state(state: "state_data") -> "state_data":
     """Replay memory lives in CPU RAM whatever device the networks use (issue #11)."""
     return state_data(screen_data=state.screen_data.cpu(), state_linear_features=state.state_linear_features.cpu())
@@ -191,6 +206,7 @@ def run(config: RunConfig = RunConfig()) -> None:
         from plot_stats import plot_stats  # Imported here: creating the figure at import time isn't wanted in headless runs
 
     device = resolve_device(config.device)
+    configure_determinism(device)
     player = create_player(config)
     player.load_checkpoint()
 
