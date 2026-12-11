@@ -20,6 +20,12 @@
   - The decoder's bilinear `nn.Upsample` is documented as having no deterministic CUDA backward, but no warning
     appeared and the runs matched.
   - See [benchmarking.md](benchmarking.md) for timings and thermals.
+- **Gotcha: CUDA lazy loading (issue #43, 2026-12-11).** If `torch.cuda.is_available()` runs before PyTorch's own CUDA
+  init, PyTorch's `CUDA_MODULE_LOADING=LAZY` default is set too late and every kernel loads eagerly. Each GPU process
+  then commits **~6.8 GB** of system memory instead of ~1.7 GB, and 3 parallel workers crash at start-up with
+  `fatal: Memory allocation failure` / `CUDNN_STATUS_NOT_INITIALIZED`. `pokered.py` now sets the variable at import.
+  Any new entry point that touches CUDA before importing `pokered` must set it too.
+  `tests/test_cuda_memory.py` guards this.
 - Windows has crash reports for two **WHEA_UNCORRECTABLE_ERROR (0x124)** blue screens, with dumps dated 2025-10-25
   and 2025-10-28. These are hardware-level errors, often from heat or instability under sustained load. Not
   investigated; worth keeping in mind if long training runs crash the machine.
