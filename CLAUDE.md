@@ -27,7 +27,8 @@ would otherwise have to rediscover.
 .venv/Scripts/python.exe pokered.py                         # the owner's long-running training (windowed, real time)
 ```
 
-Windows machine with a Python 3.10 venv in `.venv/` and torch 2.1.0 built for CUDA 12.1 (RTX 2060). Runs default to CPU; pass `--device cuda` to benchmarks. PyBoy is pinned to 1.6.7 (its 2.x API differs).
+Windows machine with a Python 3.10 venv in `.venv/` and torch 2.1.0 built for CUDA 12.1 (RTX 2060). Benchmarks and training use the GPU when available (`--device cpu` to force CPU). CPU and GPU results of the same
+seed differ, so only compare runs on the same device. PyBoy is pinned to 1.6.7 (its 2.x API differs).
 
 ## Don't
 
@@ -36,5 +37,5 @@ Windows machine with a Python 3.10 venv in `.venv/` and torch 2.1.0 built for CU
   `memory.pkl` ~700 MB, `game.pkl`, `player_network_info.json`) or the ROM's `.ram` save. Benchmarks use temporary
   copies and never write checkpoints.
 - Don't raise the training batch size or run more than ~3 `learn` seeds at once without checking memory: a worker
-  peaks at ~1.5 GB at batch 64, roughly 6 MB per sample (see [docs/knowledge/benchmarking.md](docs/knowledge/benchmarking.md)).
+  peaks at ~1.5 GB of RAM at batch 64 on CPU, ~2.7 GB on the GPU (including the CUDA runtime), plus ~0.9 GB of VRAM (see [docs/knowledge/benchmarking.md](docs/knowledge/benchmarking.md)).
 - When stopping a process you started, stop it by PID. Git Bash's `timeout` may not reliably stop a Windows python.exe.

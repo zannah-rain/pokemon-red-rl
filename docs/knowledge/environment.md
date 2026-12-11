@@ -11,11 +11,15 @@
   pip settings; `--timeout 120 --retries 10` worked, and it pays to check the file size afterwards. Plain `pip install
   torch==2.1.0` on Windows gives the CPU build. **CPU results are byte-identical between the two builds**: a seed-0,
   3,000-decision `learn` run produced the same CSV.
-- GPU support (issue #11, 2026-12-11): `RunConfig.device="auto"` and `benchmark.py --device {cpu,cuda}`.
-  - A 3,000-decision `learn` seed takes 95 s on the GPU against 212 s on CPU (2.2×).
-  - **GPU runs are not yet repeatable:** two same-seed runs diverge right after the first training step and end at
-    105 vs 106 tiles. Deterministic-algorithm settings are part of issue #36. Until then, compare GPU results across
-    seeds, not runs.
+- GPU support (issues #11 and #36, 2026-12-11): `RunConfig.device="auto"` and `benchmark.py --device {auto,cpu,cuda}`
+  (default `auto` = the GPU when available).
+  - `pokered.configure_determinism()` turns on PyTorch's deterministic mode on CUDA (`warn_only=True`, cuDNN deterministic,
+    `CUBLAS_WORKSPACE_CONFIG=:4096:8`). With it, same-seed GPU runs are identical. Without it, they diverged after the
+    first training step.
+  - Deterministic mode costs ~30% of GPU training speed (389 vs 296 ms per step).
+  - The decoder's bilinear `nn.Upsample` is documented as having no deterministic CUDA backward, but no warning
+    appeared and the runs matched.
+  - See [benchmarking.md](benchmarking.md) for timings and thermals.
 - Windows has crash reports for two **WHEA_UNCORRECTABLE_ERROR (0x124)** blue screens, with dumps dated 2025-10-25
   and 2025-10-28. These are hardware-level errors, often from heat or instability under sustained load. Not
   investigated; worth keeping in mind if long training runs crash the machine.

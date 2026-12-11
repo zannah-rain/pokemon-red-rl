@@ -18,8 +18,11 @@ when `RunConfig.seed` is set. Each seed runs in a separate process with a fixed 
   behaviour (a refactor) can be verified by comparing CSVs from the same seed.
 - Run-to-run variation only comes from **different seeds**, so judge changes across several seeds (3 is the agreed
   default), never from one seed.
-- Determinism has only been checked on this machine (CPU, torch 2.1, 4 threads). GPU or a different thread count may
-  break exact reproducibility.
+- Determinism has been checked on this machine only: CPU (torch 2.1, 4 threads) and, since #36, the RTX 2060 GPU.
+  On the GPU, two same-seed 3,000-decision runs (123 training steps) gave identical CSVs.
+- **CPU and GPU runs of the same seed differ** (different kernels), so a GPU result is only comparable with other GPU
+  results. Since #36, benchmarks run on the GPU by default; RESULTS.md entries say which device was used.
+- A different thread count may break exact reproducibility.
 
 ## Memory: learning seeds run in parallel since #4 (~1.5 GB each)
 
@@ -54,6 +57,12 @@ field, until this is fixed.
 
 ## Timings (this machine, 2026-12-10)
 
+- **GPU (after #36, 2026-12-11):**
+  - A training step at batch 64 takes a median **389 ms** on the RTX 2060 in deterministic mode (296 ms without
+    determinism; 1,205 ms on CPU). Action selection takes 5.1 ms (6.6 ms on CPU).
+  - **3 parallel `learn` seeds × 20,000 decisions take ~19 minutes** (CPU: 59).
+  - During that run the GPU reached 82 °C at most (mean 78 °C, mean utilisation 76%), used 2.6 GB of VRAM in total,
+    and was mostly limited by its software power cap (throttle reason 0x4), which is normal for a laptop. No crashes.
 - **Current (after #4, 2026-12-11):** a 20,000-decision `learn` seed does 1,185 training steps at batch 64 (the first at
   decision 1,040) and takes **~59 minutes with 3 seeds in parallel** (4 threads each on 6 cores). A 3,000-decision
   check (123 steps) takes ~6.6 minutes. The bullets below describe the pre-#4 schedule.

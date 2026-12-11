@@ -74,9 +74,11 @@ def _git_commit() -> str:
 # ---------------------------------------------------------------------------------------------------------
 
 def run_worker(policy: str, seed: int, decisions: int, out_dir: Path, checkpoint_dir: Optional[Path],
-               rom_path: Path, log_every: int, screenshots: List[int], threads: int, device: str = "cpu") -> None:
+               rom_path: Path, log_every: int, screenshots: List[int], threads: int, device: str = "auto") -> None:
     import torch
     import pokered  # Imported here so tests and `summarize` don't need the emulator or torch
+
+    device = pokered.resolve_device(device).type  # Record the device actually used in meta.json
 
     torch.set_num_threads(threads)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -276,8 +278,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--rom", type=Path, default=Path("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb"))
         p.add_argument("--log-every", type=int, default=500)
         p.add_argument("--threads", type=int, default=4, help="Torch threads per seed process")
-        p.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
-                       help="Device for the networks and training (replay memory stays on the CPU)")
+        p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
+                       help="Device for the networks and training (default: CUDA if available). Replay memory stays on "
+                            "the CPU. CPU and GPU runs of the same seed differ, so compare like with like")
         p.add_argument("--screenshots", type=_int_list, default=[], help="Comma-separated decisions to screenshot")
 
     p_run = sub.add_parser("run", help="Run a benchmark (one process per seed)")

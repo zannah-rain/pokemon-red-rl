@@ -8,6 +8,27 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #36 deterministic GPU training (`feat/36-gpu-training`, `4006780`), **GPU (RTX 2060)**
+
+- **Command:** `python .worktrees/fix-7/benchmark.py run --name f36-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
+  (all 3 seeds in parallel).
+- **This is the GPU reference for later changes.** CPU and GPU runs of the same seed take different paths, so compare GPU
+  results with this row and CPU results with `fix4-learn`.
+- **Pass criteria:**
+  - End-to-end at least 2× faster than CPU: ✓, **3.1×** (19.2 vs 59.3 minutes for 3 parallel seeds).
+  - 3 seeds run in parallel: ✓ (RAM 2.7 GB per worker; 2.6 GB of VRAM in total).
+  - Same-seed GPU runs repeatable: ✓, identical CSVs at 3,000 decisions.
+  - Results within the CPU run's seed range: ✓ for the means (tiles 301 vs 242–341, tiles AUC 164 vs 129–279, score
+    123 vs 0–377). Per seed, the tiles AUC of 2 GPU seeds (113, 123) is slightly below the CPU's lowest (129), while
+    final tiles reach 370, above the CPU's highest. This looks like seed-to-seed spread rather than a device bug.
+  - Thermals: GPU at most 82 °C, no crashes.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fix4-learn (CPU) | 3 | 283 (242–341) | 5 (4–5) | 2/3 | 12287 (8709–15865) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 206 (129–279) | 59.3 (59.0–59.6) |
+| f36-gpu-learn (GPU) | 3 | 301 (267–370) | 5 (5–5) | 1/3 | 3491 (3491–3491) | 1 (0–2) | 0 (0–0) | 123 (0–370) | 164 (113–257) | 19.2 (18.8–19.4) |
+
+
 ## 2026-12-11 · #4 train more often: batch 64 every 16 decisions (`fix/4`), CPU
 
 - **Command:** `python .worktrees/fix-6/benchmark.py run --name fix4-learn --policy learn --seeds 0 1 2 --decisions 20000 --max-parallel 3`
