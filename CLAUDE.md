@@ -35,6 +35,6 @@ Windows machine with a Python 3.10 venv in `.venv/` and CPU-only torch 2.1. PyBo
 - Don't modify or overwrite the owner's checkpoints in the repo root (`player.pkl`, `target.pkl`, `player_opt.pkl`,
   `memory.pkl` ~700 MB, `game.pkl`, `player_network_info.json`) or the ROM's `.ram` save. Benchmarks use temporary
   copies and never write checkpoints.
-- Don't run several `learn` benchmark seeds in parallel: each training step peaks at ~9 GB of RAM (see
+- Don't run several `learn` benchmark seeds in parallel: each training step peaks at ~6 GB of RAM at batch 1,024 (see
   [docs/knowledge/benchmarking.md](docs/knowledge/benchmarking.md)).
 - When stopping a process you started, stop it by PID. Git Bash's `timeout` may not reliably stop a Windows python.exe.

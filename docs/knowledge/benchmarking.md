@@ -36,6 +36,16 @@ accounted for only ~20% (batch 256: 1.94 GB → 1.52 GB). Smaller training batch
 down. Measured with a one-step script on synthetic data, reading the process's peak commit
 (`K32GetProcessMemoryInfo`), one fresh process per measurement.
 
+**After #6, at batch 1,024 (measured 2026-12-11, 3 repeats):** a step takes 30.9 s instead of 37.2 s (−17%) and peaks
+at 5.7 GB instead of 8.8 GB (−35%). Losses and gradients are bit-identical to before in eval mode. A full 20k-decision
+`learn` seed fell from ~19.8 to ~15.5 minutes. Seeds still run one at a time by default: 2 × 5.7 GB is borderline
+next to ~12 GB of other programs.
+
+**Gotcha, benchmarking a branch from a worktree:** running `python .worktrees/X/benchmark.py run ...` from the main
+folder correctly runs the worktree's code and keeps the ROM and `benchmarks/results/` paths in the main folder. But
+`meta.json`'s `git_commit` records the *current directory's* HEAD, not the worktree's. Trust the command, not that
+field, until this is fixed.
+
 ## Timings (this machine, 2026-12-10)
 
 - `random` policy: ~2,000 decisions per 28 s (~70 decisions/s with metric logging), so ~5 min per 20,000-decision seed.
