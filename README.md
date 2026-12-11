@@ -70,7 +70,7 @@ Hyperparameters are constants at the top of [pokered.py](pokered.py). The object
 
 ```bash
 # Policies: random (uniform buttons), frozen (play without training), learn (train from scratch, as pokered.py does)
-python benchmark.py run --name random-baseline --policy random --seeds 0 1 2 --decisions 20000
+python benchmark.py run --name random-baseline --policy random --seeds 0 1 2 --decisions 40000
 python benchmark.py run --name old-checkpoint --policy frozen --checkpoint-dir . --seeds 0 1 2
 python benchmark.py summarize random-baseline old-checkpoint
 ```
