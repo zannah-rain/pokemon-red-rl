@@ -1,4 +1,5 @@
-# Tested with Python 3.10 on Windows (CPU build of PyTorch).
+# Tested with Python 3.10 on Windows, with the CPU and CUDA 12.1 builds of PyTorch 2.1.0.
+# For the GPU: pip install torch==2.1.0 --index-url https://download.pytorch.org/whl/cu121
 # PyBoy is pinned to 1.x: PyBoy 2.x changed the game-wrapper and botsupport APIs this code uses.
 pyboy==1.6.7
 PySDL2==0.9.16

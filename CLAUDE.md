@@ -27,7 +27,7 @@ would otherwise have to rediscover.
 .venv/Scripts/python.exe pokered.py                         # the owner's long-running training (windowed, real time)
 ```
 
-Windows machine with a Python 3.10 venv in `.venv/` and CPU-only torch 2.1. PyBoy is pinned to 1.6.7 (its 2.x API differs).
+Windows machine with a Python 3.10 venv in `.venv/` and torch 2.1.0 built for CUDA 12.1 (RTX 2060). Runs default to CPU; pass `--device cuda` to benchmarks. PyBoy is pinned to 1.6.7 (its 2.x API differs).
 
 ## Don't
 

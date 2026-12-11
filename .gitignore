@@ -40,3 +40,6 @@ CustomPyBoyGym.py
 # Benchmark raw outputs (summaries go in benchmarks/RESULTS.md)
 benchmarks/results/
 .pytest_cache/
+
+# Locally downloaded Python wheels (large)
+.wheels/

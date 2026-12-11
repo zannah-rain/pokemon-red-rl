@@ -13,24 +13,29 @@ def make_player(tmp_path):
     import torch
     import pokered
 
-    def _make(seed: int = 0):
+    def _make(seed: int = 0, device: str = "cpu"):
         torch.manual_seed(seed)
         config = pokered.RunConfig(checkpoint_dir=tmp_path, memory_path=tmp_path / "memory.pkl",
-                                   game_state_path=tmp_path / "game.pkl")
+                                   game_state_path=tmp_path / "game.pkl", device=device)
         return pokered.create_player(config)
 
     return _make
 
 
-def random_network_state(batch: int, seed: int = 0):
+def random_network_state(batch: int, seed: int = 0, device: str = "cpu"):
     """A batch of random screens (tile IDs) and linear features, with zero LSTM state."""
     import torch
     from player_network import InternalNetworkState, NetworkState
     g = torch.Generator().manual_seed(seed)
-    screens = torch.randint(0, 384, (batch, 1, 18, 20), generator=g)
-    linear = torch.randn(batch, 13, generator=g)
-    hidden = InternalNetworkState(torch.zeros(1, batch, 512), torch.zeros(1, batch, 512))
+    screens = torch.randint(0, 384, (batch, 1, 18, 20), generator=g).to(device)
+    linear = torch.randn(batch, 13, generator=g).to(device)
+    hidden = InternalNetworkState(torch.zeros(1, batch, 512, device=device), torch.zeros(1, batch, 512, device=device))
     return NetworkState(state=(screens, linear), internal_network_state=hidden)
+
+
+def available_devices():
+    import torch
+    return ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
 
 def fill_memory(player, n: int, seed: int = 0):

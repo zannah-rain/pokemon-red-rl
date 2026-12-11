@@ -74,7 +74,7 @@ def _git_commit() -> str:
 # ---------------------------------------------------------------------------------------------------------
 
 def run_worker(policy: str, seed: int, decisions: int, out_dir: Path, checkpoint_dir: Optional[Path],
-               rom_path: Path, log_every: int, screenshots: List[int], threads: int) -> None:
+               rom_path: Path, log_every: int, screenshots: List[int], threads: int, device: str = "cpu") -> None:
     import torch
     import pokered  # Imported here so tests and `summarize` don't need the emulator or torch
 
@@ -127,6 +127,7 @@ def run_worker(policy: str, seed: int, decisions: int, out_dir: Path, checkpoint
             save_checkpoints=False,
             max_decisions=decisions,
             seed=seed,
+            device=device,
             policy=policy,
             plot=False,
             save_cartridge_ram_on_exit=False,
@@ -141,7 +142,7 @@ def run_worker(policy: str, seed: int, decisions: int, out_dir: Path, checkpoint
     with open(out_dir / f"seed{seed}.meta.json", "w") as f:
         json.dump({"policy": policy, "seed": seed, "decisions": decisions,
                    "checkpoint_dir": str(checkpoint_dir) if checkpoint_dir else None,
-                   "git_commit": _git_commit(), "wall_seconds": round(time.time() - start, 1)}, f, indent=2)
+                   "device": device, "git_commit": _git_commit(), "wall_seconds": round(time.time() - start, 1)}, f, indent=2)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -167,7 +168,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
             seed = pending.pop(0)
             cmd = [sys.executable, __file__, "worker", "--policy", args.policy, "--seed", str(seed),
                    "--decisions", str(args.decisions), "--out", str(out_dir), "--rom", str(args.rom),
-                   "--log-every", str(args.log_every), "--threads", str(args.threads),
+                   "--log-every", str(args.log_every), "--threads", str(args.threads), "--device", args.device,
                    "--screenshots", ",".join(str(s) for s in args.screenshots)]
             if args.checkpoint_dir:
                 cmd += ["--checkpoint-dir", str(args.checkpoint_dir)]
@@ -275,6 +276,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--rom", type=Path, default=Path("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb"))
         p.add_argument("--log-every", type=int, default=500)
         p.add_argument("--threads", type=int, default=4, help="Torch threads per seed process")
+        p.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
+                       help="Device for the networks and training (replay memory stays on the CPU)")
         p.add_argument("--screenshots", type=_int_list, default=[], help="Comma-separated decisions to screenshot")
 
     p_run = sub.add_parser("run", help="Run a benchmark (one process per seed)")
@@ -298,7 +301,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_benchmark(args)
     if args.command == "worker":
         run_worker(args.policy, args.seed, args.decisions, args.out, args.checkpoint_dir, args.rom,
-                   args.log_every, args.screenshots, args.threads)
+                   args.log_every, args.screenshots, args.threads, args.device)
         return 0
     print(summarize_runs(args.names))
     plot_path = RESULTS_DIR / f"summary_{'_vs_'.join(args.names)}.png"
