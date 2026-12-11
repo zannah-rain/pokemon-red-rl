@@ -33,8 +33,9 @@ seed differ, so only compare runs on the same device. PyBoy is pinned to 1.6.7 (
 ## Don't
 
 - Don't commit ROMs, `.ram` saves, `*.pkl` checkpoints or `benchmarks/results/`. They are copyrighted or large, and are gitignored.
-- Don't modify or overwrite the owner's checkpoints in the repo root (`player.pkl`, `target.pkl`, `player_opt.pkl`,
-  `memory.pkl` ~700 MB, `game.pkl`, `player_network_info.json`) or the ROM's `.ram` save. Benchmarks use temporary
+- Don't modify, move or delete the owner's archived checkpoint in `archive/2025-10-29-checkpoint/` (`player.pkl`,
+  `target.pkl`, `player_opt.pkl`, `memory.pkl` ~700 MB, `game.pkl`, `player_network_info.json`), any new checkpoints
+  `pokered.py` writes to the repo root, or the ROM's `.ram` save. Benchmarks use temporary
   copies and never write checkpoints.
 - Don't raise the training batch size or run more than ~3 `learn` seeds at once without checking memory: a worker
   peaks at ~1.5 GB of RAM at batch 64 on CPU, ~2.7 GB on the GPU (including the CUDA runtime), plus ~0.9 GB of VRAM (see [docs/knowledge/benchmarking.md](docs/knowledge/benchmarking.md)).

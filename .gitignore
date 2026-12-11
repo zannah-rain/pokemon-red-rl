@@ -43,3 +43,6 @@ benchmarks/results/
 
 # Locally downloaded Python wheels (large)
 .wheels/
+
+# Archived checkpoints (large)
+archive/
