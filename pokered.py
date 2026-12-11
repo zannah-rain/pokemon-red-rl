@@ -16,6 +16,13 @@
 # TODO: Classify unsupervised learning: Is new state real or randomized (shuffled). Predict for predicted state, press buttons with more random predicted state.
 # TODO: Subgoals for learning
 
+import os
+
+# Load CUDA kernels on first use instead of all at start-up (issue #43). PyTorch sets this itself, but only when it
+# initialises CUDA, and torch.cuda.is_available() (in resolve_device) initialises the CUDA runtime earlier. Without
+# this, every GPU process commits ~6.8 GB of system memory instead of ~1.7 GB.
+os.environ.setdefault("CUDA_MODULE_LOADING", "LAZY")
+
 import pyboy
 import pyboy.botsupport
 import pyboy.plugins.game_wrapper_pokemon_gen1
