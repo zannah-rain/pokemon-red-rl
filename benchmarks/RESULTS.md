@@ -8,6 +8,69 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #4 train more often: batch 64 every 16 decisions (`fix/4`), CPU
+
+- **Command:** `python .worktrees/fix-6/benchmark.py run --name fix4-learn --policy learn --seeds 0 1 2 --decisions 20000 --max-parallel 3`
+  (the worktree was on `fix/4-train-more-often`; `meta.json`'s commit field is wrong, see #39).
+- **What changed:** each seed now gets 1,185 training steps of 64 samples (75,840 samples) instead of 18 steps of 1,024
+  (18,432 samples). The future-reward switch-on point is unchanged at 51,200 samples (#35).
+- **Pass criteria:**
+  - Training-step count matches the formula: ✓ (123 at 3,000 decisions, 1,185 at 20,000).
+  - Parallel workers each under 2 GB: ✓ (1.45 GB peak).
+  - Mean tiles AUC above #6's 183: ✓ (206).
+  - At least 2/3 seeds above 183: ✓ (211, 279; seed 1: 129).
+- **Notes:** the spread between seeds is still wide. Seed 1 is lower than every #6 seed and got no Pokémon, so
+  score fell (249 vs 374). All 3 seeds ran in parallel in 59 minutes.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fix6-learn | 3 | 246 (207–310) | 5 (4–6) | 3/3 | 10944 (6974–18236) | 2 (1–4) | 0 (0–0) | 374 (371–378) | 183 (158–201) | 15.6 each, one at a time |
+| fix4-learn | 3 | 283 (242–341) | 5 (4–5) | 2/3 | 12287 (8709–15865) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 206 (129–279) | 59.3 (59.0–59.6), in parallel |
+
+
+## 2026-12-11 · #6 remove the unused player-network pass from the training loop (`fix/6`, `1a05d26`), CPU
+
+- **Command:** `python .worktrees/fix-6/benchmark.py run --name fix6-learn --policy learn --seeds 0 1 2 --decisions 20000`,
+  run from the main folder. `meta.json` wrongly records `7686981`, the main folder's commit; see the knowledge base.
+- **Result: passes.** The learning result is within or above the baseline's seed range on every measure, and all
+  3 seeds got a Pokémon (baseline: 1/3). This is a pure speed/memory change, so the improvement is most likely
+  seed-to-seed luck: the dropout random stream shifts once the removed pass stops consuming it.
+- **Speed:** seeds 0 and 1 took 15.5 and 15.7 minutes (baseline: 18.2–21.4). Seed 2's 912.8 minutes include the computer
+  sleeping overnight; ignore it.
+- **One training step at batch 1,024:** −17% time and −35% peak memory, with identical losses.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline-learn | 3 | 236 (95–323) | 4 (2–5) | 1/3 | 18158 (18158–18158) | 1 (0–2) | 0 (0–0) | 126 (0–377) | 169 (84–217) |
+| fix6-learn | 3 | 246 (207–310) | 5 (4–6) | 3/3 | 10944 (6974–18236) | 2 (1–4) | 0 (0–0) | 374 (371–378) | 183 (158–201) |
+
+
+## 2026-12-10 · Baselines on `main` (commit `0ce56b5`), CPU
+
+- **Commands** (3 seeds × 20,000 decisions each):
+  - `run --name baseline-frozen-fresh --policy frozen` (a freshly initialised network, no training)
+  - `run --name baseline-frozen-old-checkpoint --policy frozen --checkpoint-dir .` (the owner's long-running
+    checkpoint: 245 training steps ≈ 250k decisions; networks only, replay memory not loaded)
+  - `run --name baseline-learn --policy learn` (train from scratch: 18 training steps per seed at batch 1,024).
+    Seed 2 was interrupted by a shutdown and rerun from scratch; runs are deterministic per seed.
+- **Findings:**
+  - Learning from scratch ends roughly where the old checkpoint does, and both are **well below a random agent**.
+  - Results vary a lot between seeds (95–323 tiles).
+  - A fresh, untrained network is far worse than random: it gets stuck. This is consistent with the action-selection
+    bug (#3) amplifying an untrained network's arbitrary preferences.
+  - The old checkpoint clearly learned *something* (238 vs 127 tiles for a fresh network, and it gets the starter Pokémon).
+- **Reference for:** #6, the first change benchmarked against this learning baseline.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| baseline-random | 3 | 368 (321–402) | 5 (5–6) | 3/3 | 5723 (2629–10407) | 3 (2–4) | 0 (0–0) | 374 (372–378) | 239 (219–255) | 4.8 (4.8–4.9) |
+| baseline-frozen-fresh | 3 | 127 (92–186) | 3 (2–4) | 0/3 | – | 0 (0–0) | 0 (0–0) | 0 (0–0) | 96 (78–127) | 12.5 (11.7–13.1) |
+| baseline-frozen-old-checkpoint | 3 | 238 (191–266) | 4 (4–4) | 3/3 | 8678 (4310–15225) | 2 (2–2) | 0 (0–0) | 374 (371–376) | 177 (161–190) | 13.4 (13.0–13.8) |
+| baseline-learn | 3 | 236 (95–323) | 4 (2–5) | 1/3 | 18158 (18158–18158) | 1 (0–2) | 0 (0–0) | 126 (0–377) | 169 (84–217) | 19.8 (18.2–21.4) |
+
+Values are mean (min–max) across seeds, at the final decision. Tiles AUC is the mean number of unique tiles across the logged points, rewarding runs that explore early.
+
+
 ## 2026-12-10 · Random-agent baseline
 
 - **Code:** `feat/32-benchmark-harness` (the harness as merged for #32). The random policy doesn't use the network,

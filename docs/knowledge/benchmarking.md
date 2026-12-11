@@ -21,7 +21,14 @@ when `RunConfig.seed` is set. Each seed runs in a separate process with a fixed 
 - Determinism has only been checked on this machine (CPU, torch 2.1, 4 threads). GPU or a different thread count may
   break exact reproducibility.
 
-## Learning runs need ~9 GB RAM each, so run seeds one at a time (measured 2026-12-10)
+## Memory: learning seeds run in parallel since #4 (~1.5 GB each)
+
+**Current state (measured 2026-12-11, after #4):** with a training batch of 64 every 16 decisions, each `learn`
+worker peaks at **~1.45 GB** (Win32 `PeakPageFileUsage`, polled every 2 s). Three seeds ran in parallel without
+trouble, so `benchmark.py run` now runs all seeds at once by default. The history below explains the old
+one-at-a-time rule and the per-sample cost.
+
+### Before #4: ~9 GB per worker (measured 2026-12-10)
 
 A single `learn` worker uses ~0.7 GB while playing, then peaks at **~9.3 GB during a training step** (batch 1,024),
 measured as Windows commit charge sampled every 5 s. Running two `learn` seeds at once exceeded the machine's commit
@@ -36,8 +43,20 @@ accounted for only ~20% (batch 256: 1.94 GB → 1.52 GB). Smaller training batch
 down. Measured with a one-step script on synthetic data, reading the process's peak commit
 (`K32GetProcessMemoryInfo`), one fresh process per measurement.
 
+**After #6, at batch 1,024 (measured 2026-12-11, 3 repeats):** a step takes 30.9 s instead of 37.2 s (−17%) and peaks
+at 5.7 GB instead of 8.8 GB (−35%). Losses and gradients are bit-identical to before in eval mode. A full 20k-decision
+`learn` seed fell from ~19.8 to ~15.5 minutes.
+
+**Gotcha, benchmarking a branch from a worktree:** running `python .worktrees/X/benchmark.py run ...` from the main
+folder correctly runs the worktree's code and keeps the ROM and `benchmarks/results/` paths in the main folder. But
+`meta.json`'s `git_commit` records the *current directory's* HEAD, not the worktree's. Trust the command, not that
+field, until this is fixed.
+
 ## Timings (this machine, 2026-12-10)
 
+- **Current (after #4, 2026-12-11):** a 20,000-decision `learn` seed does 1,185 training steps at batch 64 (the first at
+  decision 1,040) and takes **~59 minutes with 3 seeds in parallel** (4 threads each on 6 cores). A 3,000-decision
+  check (123 steps) takes ~6.6 minutes. The bullets below describe the pre-#4 schedule.
 - `random` policy: ~2,000 decisions per 28 s (~70 decisions/s with metric logging), so ~5 min per 20,000-decision seed.
 - `learn` policy: 2,100 decisions in ~83–108 s, including one training step of ~45–60 s. A 20,000-decision seed has
   18 training steps (the first is at decision 2,048, because training needs 1,024 stored transitions and only checks
