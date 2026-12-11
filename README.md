@@ -95,7 +95,7 @@ Tests: `pip install -r requirements-dev.txt`, then `python -m pytest`.
 
 ## Status
 
-This is a work in progress. The training setup is still changing, so expect breaking changes, checkpoints that stop loading between versions, and rough edges. It runs on CPU by default and on an NVIDIA GPU with a CUDA build of PyTorch.
+This is a work in progress. The training setup is still changing, so expect breaking changes, checkpoints that stop loading between versions, and rough edges. It uses an NVIDIA GPU when a CUDA build of PyTorch is installed, and the CPU otherwise.
 
 ## License and disclaimer
 
