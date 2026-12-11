@@ -155,8 +155,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
         return 1
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # A training step currently peaks at ~9 GB of memory (see issue #6), so learning seeds run one at a time
-    # by default; running several at once can exhaust memory and kill the workers.
+    # A training step at batch 1,024 peaks at ~9 GB of memory, roughly in proportion to batch size (see
+    # docs/knowledge/benchmarking.md), so learning seeds run one at a time by default; running several at once
+    # can exhaust memory and kill the workers.
     max_parallel = args.max_parallel or (1 if args.policy == "learn" else len(args.seeds))
 
     pending = list(args.seeds)

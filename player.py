@@ -159,12 +159,10 @@ class Player:
 
             return chosen_option, intermediate_results, internal_network_state, best_move_picked, network_outputs
 
-    def combined_loss(self, min_batch_size: int, backpropagate_lstm_gradients: bool = False) -> torch.Tensor:
-        if len(self.memory) < min_batch_size:
-            return None, None
+    def combined_loss(self, batch_size: int):
         print("Sampling from replay memory...")
 
-        transitions = self.memory.sample(min_batch_size)
+        transitions = self.memory.sample(batch_size)
         # Transpose the batch (see https://stackoverflow.com/a/19343/3343043 for
         # detailed explanation). This converts batch-array of Transitions
         # to Transition of batch-arrays.
@@ -185,26 +183,21 @@ class Player:
 
 
         start_time = time.time()
-        print("Doing forward pass to recompute lstm states across batch...")
+        print("Doing forward pass to recompute target network lstm states across batch...")
 
-        # Do a full forward pass to get a version of the lstms internal state with a graph attached for the current batch, so gradients can flow back to previous time steps
-        # Note sampled transitions are in observed order, but not necessarily contiguous. I think this noise might be ok, and will also allow learning to go back much further than apparent
-        lstm_hidden_state_batch_with_grad = torch.zeros_like(lstm_hidden_state_batch)
-        lstm_cell_state_batch_with_grad = torch.zeros_like(lstm_cell_state_batch)
+        # Chain the target network's LSTM state through the sampled transitions (in observed order, though not
+        # necessarily contiguous), giving its internal state at each transition's current and next state.
+        # (The player network's per-transition pass that used to run here was never used: issue #6.)
         target_network_hidden_state_batch = torch.zeros_like(lstm_hidden_state_batch)
         target_network_cell_state_batch = torch.zeros_like(lstm_cell_state_batch)
         current_state_target_network_hidden_state_batch = torch.zeros_like(lstm_hidden_state_batch)
         current_state_target_network_cell_state_batch = torch.zeros_like(lstm_cell_state_batch)
         for i, this_transition in enumerate(transitions):
             if i == 0:
-                # Player net at current state just starts from the initial state stored in memory
-                lstm_hidden_state_batch_with_grad[:, i, :] = this_transition.lstm_initial_hidden_state
-                lstm_cell_state_batch_with_grad[:, i, :] = this_transition.lstm_initial_cell_state
-
-                lstm_internal_state_for_grad = InternalNetworkState(lstm_hidden_state=this_transition.lstm_initial_hidden_state, lstm_cell_state=this_transition.lstm_initial_cell_state)
+                initial_internal_state = InternalNetworkState(lstm_hidden_state=this_transition.lstm_initial_hidden_state, lstm_cell_state=this_transition.lstm_initial_cell_state)
 
                 with torch.no_grad():
-                    _, _, target_network_internal_state_for_grad = self.target_network(NetworkState(state=this_transition.state, internal_network_state=lstm_internal_state_for_grad))
+                    _, _, target_network_internal_state_for_grad = self.target_network(NetworkState(state=this_transition.state, internal_network_state=initial_internal_state))
 
                     # Target net at current state also starts from the initial state stored in memory TODO: Actually store this from the main run, the start of the batch having this artificial closeness to player net / shock of starting from same state might be harmful
                     current_state_target_network_hidden_state_batch[:, i, :] = this_transition.lstm_initial_hidden_state
@@ -217,15 +210,10 @@ class Player:
                     # Run target network on both this and next state simultaneously to get correct internal state for both
                     combined_network_state = NetworkState(state=(torch.cat([this_transition.state[0], this_transition.next_state[0]]), 
                                                                  torch.cat([this_transition.state[1], this_transition.next_state[1]])), 
-                                                          internal_network_state=InternalNetworkState(lstm_hidden_state=torch.cat([lstm_internal_state_for_grad.lstm_hidden_state, target_network_internal_state_for_grad.lstm_hidden_state], dim=1), 
-                                                                                                      lstm_cell_state=torch.cat([lstm_internal_state_for_grad.lstm_cell_state, target_network_internal_state_for_grad.lstm_cell_state], dim=1)))
+                                                          internal_network_state=InternalNetworkState(lstm_hidden_state=torch.cat([initial_internal_state.lstm_hidden_state, target_network_internal_state_for_grad.lstm_hidden_state], dim=1), 
+                                                                                                      lstm_cell_state=torch.cat([initial_internal_state.lstm_cell_state, target_network_internal_state_for_grad.lstm_cell_state], dim=1)))
                     _, _, target_network_internal_state_for_grad = self.target_network(combined_network_state)
             else:
-                # Player net at current state is now the result of running the player net forward from the previous state's internal state
-                lstm_hidden_state_batch_with_grad[:, i, :] = lstm_internal_state_for_grad.lstm_hidden_state
-                lstm_cell_state_batch_with_grad[:, i, :] = lstm_internal_state_for_grad.lstm_cell_state
-                _, _, lstm_internal_state_for_grad = self.player_network(NetworkState(state=this_transition.state, internal_network_state=lstm_internal_state_for_grad))
-
                 with torch.no_grad():
                     # Target net at current state is also the result of running the target net forward from the previous state's internal state
                     current_state_target_network_hidden_state_batch[:, i, :] = target_network_internal_state_for_grad.lstm_hidden_state[:, 0, :]
@@ -242,7 +230,7 @@ class Player:
                     _, _, target_network_internal_state_for_grad = self.target_network(combined_network_state)
 
         end_time = time.time()
-        print(f"Time taken for forward pass to recompute lstm states: {end_time - start_time:.4f} seconds")
+        print(f"Time taken for forward pass to recompute target network lstm states: {end_time - start_time:.4f} seconds")
 
         print("Rescaling rewards...")
 
@@ -301,7 +289,7 @@ class Player:
 
         # Compute Huber loss
         understanding_criterion = nn.SmoothL1Loss(reduction="sum")
-        understanding_loss = understanding_criterion(expected_next_state_given_this_button_no_button_grad, next_embedded_states) / min_batch_size
+        understanding_loss = understanding_criterion(expected_next_state_given_this_button_no_button_grad, next_embedded_states) / batch_size
 
         # Per-record loss to help steer score loss function towards pressing trickier buttons!
         understanding_rowwise_criterion = nn.SmoothL1Loss(reduction="none")
@@ -319,8 +307,8 @@ class Player:
         output_next_state_values = []
         output_next_state_values_abs_error_estimations = []
         for i, output_info in enumerate(self.player_network.outputs_info):
-            output_next_state_values.append(torch.zeros(min_batch_size, device=self.device))
-            output_next_state_values_abs_error_estimations.append(torch.zeros(min_batch_size, device=self.device))
+            output_next_state_values.append(torch.zeros(batch_size, device=self.device))
+            output_next_state_values_abs_error_estimations.append(torch.zeros(batch_size, device=self.device))
         with torch.no_grad():
             # TODO: Dont we need gradients to flow back through player_network_internal_network_state here? 
             next_network_state: NetworkState = NetworkState(state=(next_state_batch_image, next_state_batch_linear), internal_network_state=InternalNetworkState(lstm_hidden_state=target_network_hidden_state_batch, lstm_cell_state=target_network_cell_state_batch))
@@ -425,7 +413,7 @@ class Player:
         score_criterion = nn.SmoothL1Loss(reduction="sum")
         outputs_losses = list()
         for i in range(len(self.player_network.outputs_info)):
-            outputs_losses.append(score_criterion(gathered_outputs[i], outputs_q_values[i]) / min_batch_size)
+            outputs_losses.append(score_criterion(gathered_outputs[i], outputs_q_values[i]) / batch_size)
 
         # Compute expected Q values for the abs error estimation output
         row_wise_score_criterion = nn.SmoothL1Loss(reduction="none")
@@ -438,7 +426,7 @@ class Player:
         # Compute Huber loss for estimating the abs error of first order outputs
         outputs_abs_error_losses = list()
         for i in range(len(self.player_network.outputs_info)):
-            outputs_abs_error_losses.append(score_criterion(gathered_outputs_abs_error_estimations[i], outputs_abs_error_q_values[i].unsqueeze(1)) / min_batch_size)
+            outputs_abs_error_losses.append(score_criterion(gathered_outputs_abs_error_estimations[i], outputs_abs_error_q_values[i].unsqueeze(1)) / batch_size)
 
         # Compute understanding loss
 
@@ -451,33 +439,15 @@ class Player:
 
         return outputs_losses, outputs_abs_error_losses, understanding_loss, ordered_shallow_min_distances.mean(), ordered_deep_min_distances.mean()
 
-    def train(self, min_batch_size: int, lstm_batch_size: int = 128):
-        if len(self.memory) < lstm_batch_size:
+    def train(self, batch_size: int):
+        if len(self.memory) < batch_size:
             return None, None, None, None, None
-        
+
         self.epoch += 1
 
-        if min_batch_size is not None:
-            print("Training player network... (Basic)")
-            first_order_losses, error_estimation_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = self.combined_loss(min_batch_size=min_batch_size, backpropagate_lstm_gradients=False)
-        
-            print("Training player network... (LSTM)")
-            first_order_losses_lstm, error_estimation_losses_lstm,  understanding_loss_lstm, ordered_shallow_min_distances_lstm, ordered_deep_min_distances_lstm = self.combined_loss(min_batch_size=lstm_batch_size, backpropagate_lstm_gradients=True)
-            print("Gradients calculated...")
-        else:
-            print("Training player network... (LSTM)")
-            first_order_losses, error_estimation_losses,  understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = self.combined_loss(min_batch_size=lstm_batch_size, backpropagate_lstm_gradients=True)
-            print("Gradients calculated...")
-        
-        if min_batch_size is not None:
-            first_order_losses = [ (l1 + l2) / 2 for l1, l2 in zip(first_order_losses, first_order_losses_lstm)]
-            error_estimation_losses = [ (l1 + l2) / 2 for l1, l2 in zip(error_estimation_losses, error_estimation_losses_lstm)]
-            understanding_loss = (understanding_loss + understanding_loss_lstm) / 2
-            #variety = (variety + variety_lstm) / 2
-            #shallow_variety = (shallow_variety + shallow_variety_lstm) / 2
-            #uniqueness = (uniqueness + uniqueness_lstm) / 2
-            ordered_shallow_min_distances = (ordered_shallow_min_distances + ordered_shallow_min_distances_lstm) / 2
-            ordered_deep_min_distances = (ordered_deep_min_distances + ordered_deep_min_distances_lstm) / 2
+        print("Training player network...")
+        first_order_losses, error_estimation_losses, understanding_loss, ordered_shallow_min_distances, ordered_deep_min_distances = self.combined_loss(batch_size=batch_size)
+        print("Gradients calculated...")
 
         # Rescale to avoid the outcome being super skewed by the outcome optimizer just because it has more outputs
         #if outcome_prediction_loss.sum() > score_loss.sum() / 4:

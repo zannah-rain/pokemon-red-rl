@@ -27,7 +27,24 @@ A single `learn` worker uses ~0.7 GB while playing, then peaks at **~9.3 GB duri
 measured as Windows commit charge sampled every 5 s. Running two `learn` seeds at once exceeded the machine's commit
 limit (25.6 GB, of which ~12 GB was used by other programs). Both workers died silently mid-run, and another failed
 at `import torch` with `WinError 1455: The paging file is too small`. The harness therefore defaults to
-`--max-parallel 1` for `learn`. The spike is very likely the unused gradient loop in issue #6; re-measure after fixing it.
+`--max-parallel 1` for `learn`.
+
+**What the memory is (measured 2026-12-10, correcting an earlier guess):** I first attributed the spike mostly to the
+unused gradient loop in issue #6. Measuring showed that was wrong. Peak memory grows roughly **in proportion to batch
+size** (~7.6 MB per sample before #6, ~6 MB after), so it's mostly the batched forward/backward pass. The #6 loop
+accounted for only ~20% (batch 256: 1.94 GB → 1.52 GB). Smaller training batches (issue #4) are what bring memory
+down. Measured with a one-step script on synthetic data, reading the process's peak commit
+(`K32GetProcessMemoryInfo`), one fresh process per measurement.
+
+**After #6, at batch 1,024 (measured 2026-12-11, 3 repeats):** a step takes 30.9 s instead of 37.2 s (−17%) and peaks
+at 5.7 GB instead of 8.8 GB (−35%). Losses and gradients are bit-identical to before in eval mode. A full 20k-decision
+`learn` seed fell from ~19.8 to ~15.5 minutes. Seeds still run one at a time by default: 2 × 5.7 GB is borderline
+next to ~12 GB of other programs.
+
+**Gotcha, benchmarking a branch from a worktree:** running `python .worktrees/X/benchmark.py run ...` from the main
+folder correctly runs the worktree's code and keeps the ROM and `benchmarks/results/` paths in the main folder. But
+`meta.json`'s `git_commit` records the *current directory's* HEAD, not the worktree's. Trust the command, not that
+field, until this is fixed.
 
 ## Timings (this machine, 2026-12-10)
 
