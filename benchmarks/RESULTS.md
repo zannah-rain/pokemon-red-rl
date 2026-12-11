@@ -24,11 +24,14 @@ Values are mean (min–max) across seeds at the final decision.
   - Tiles AUC 224 (202–235) beats #7's 212 (177–256).
   - Unique maps 4, 3, 6 against #7's 5, 5, 5: one seed stayed in 3 maps.
 
-## 2026-12-11 · #1 encoder residual (`fix/1-encoder-residual`, on top of #3), GPU: **not merged**
+## 2026-12-11 · #1 encoder residual (`fix/1-encoder-residual`, on top of #3), GPU: merged by owner decision
 
 - **Command:** `benchmark.py run --name fix1-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
 - **Failed the exploration rule:** tiles AUC 140 (119–176) and final tiles 203 (146–272), every seed below #3's worst.
   Better game progress: Pokémon 3/3, Pokédex seen 3, score 373.
+- **Merged anyway, by the owner's decision:** it fixes a significant bug, and the owner judges that the exploration
+  metrics are misaligned with the reward rather than that the network got worse. It was benchmarked on top of #3,
+  then rebased onto #2 for merging.
 
 | Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
 |---|---|---|---|---|---|---|---|---|---|---|
