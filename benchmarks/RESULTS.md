@@ -8,6 +8,23 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #6 remove the unused player-network pass from the training loop (`fix/6`, `1a05d26`), CPU
+
+- **Command:** `python .worktrees/fix-6/benchmark.py run --name fix6-learn --policy learn --seeds 0 1 2 --decisions 20000`,
+  run from the main folder. `meta.json` wrongly records `7686981`, the main folder's commit; see the knowledge base.
+- **Result: passes.** The learning result is within or above the baseline's seed range on every measure, and all
+  3 seeds got a Pokémon (baseline: 1/3). This is a pure speed/memory change, so the improvement is most likely
+  seed-to-seed luck: the dropout random stream shifts once the removed pass stops consuming it.
+- **Speed:** seeds 0 and 1 took 15.5 and 15.7 minutes (baseline: 18.2–21.4). Seed 2's 912.8 minutes include the computer
+  sleeping overnight; ignore it.
+- **One training step at batch 1,024:** −17% time and −35% peak memory, with identical losses.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline-learn | 3 | 236 (95–323) | 4 (2–5) | 1/3 | 18158 (18158–18158) | 1 (0–2) | 0 (0–0) | 126 (0–377) | 169 (84–217) |
+| fix6-learn | 3 | 246 (207–310) | 5 (4–6) | 3/3 | 10944 (6974–18236) | 2 (1–4) | 0 (0–0) | 374 (371–378) | 183 (158–201) |
+
+
 ## 2026-12-10 · Baselines on `main` (commit `0ce56b5`), CPU
 
 - **Commands** (3 seeds × 20,000 decisions each):
