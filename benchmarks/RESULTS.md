@@ -8,6 +8,21 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · **Reference: 3 × 40,000 on `main`** (after #6, #4, #11, #36, #7, #3, #2, #1, #43), GPU
+
+- **Command:** `benchmark.py run --name ref40k-main --policy learn` (defaults: seeds 0 1 2, 40,000 decisions, GPU,
+  parallel). The code is `main` at `bdca21e` plus the #49 default change.
+- **This is the reference for later changes** (the new 3 × 40k standard, #49). 2,435 training steps per seed;
+  34 minutes for all 3.
+- **Observation:** #1 and #2 together do worse at 20k decisions than either did alone on top of #3. Mean tiles at 20k
+  are 156 (122, 209, 137), against #1 alone 203 and #2 alone 334. No seed had a Pokémon by 20k (first at 20,577 and
+  32,378), against 3/3 for each alone. They were never benchmarked together; see the follow-up issue.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ref40k-main | 3 | 186 (157–211) | 4 (3–4) | 2/3 | 26478 (20577–32378) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 145 (121–192) | 34.0 (33.3–34.4) |
+
+
 ## 2026-12-11 · #2 remove batch-mixing self-attention (`fix/2-remove-batch-attention`, on top of #3), GPU
 
 - **Command:** `benchmark.py run --name fix2-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`

@@ -4,7 +4,7 @@ Every run starts from a fresh game (a temporary copy of the ROM with no .ram sav
 unlimited speed with fixed seeds, never writes checkpoints, and records progress metrics read from game RAM.
 
 Usage:
-    python benchmark.py run --name NAME --policy {random,frozen,learn} [--seeds 0 1 2] [--decisions 20000]
+    python benchmark.py run --name NAME --policy {random,frozen,learn} [--seeds 0 1 2] [--decisions 40000]
                             [--checkpoint-dir DIR] [--screenshots 1,5000,10000]
     python benchmark.py summarize NAME [NAME ...]
 
@@ -272,7 +272,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     def add_common(p):
         p.add_argument("--policy", choices=POLICIES, required=True)
-        p.add_argument("--decisions", type=int, default=20_000)
+        p.add_argument("--decisions", type=int, default=40_000)  # The agreed standard: 3 seeds x 40k
         p.add_argument("--checkpoint-dir", type=Path, default=None,
                        help="Load network checkpoints from here (read-only). Omit for a freshly initialised network.")
         p.add_argument("--rom", type=Path, default=Path("roms/Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb"))

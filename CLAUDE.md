@@ -22,7 +22,7 @@ would otherwise have to rediscover.
 
 ```bash
 .venv/Scripts/python.exe -m pytest -q                       # unit tests (pip install -r requirements-dev.txt)
-.venv/Scripts/python.exe benchmark.py run --name NAME --policy {random,frozen,learn} --seeds 0 1 2 --decisions 20000
+.venv/Scripts/python.exe benchmark.py run --name NAME --policy {random,frozen,learn} --seeds 0 1 2 --decisions 40000
 .venv/Scripts/python.exe benchmark.py summarize NAME [NAME ...]
 .venv/Scripts/python.exe pokered.py                         # the owner's long-running training (windowed, real time)
 ```

@@ -16,8 +16,9 @@ when `RunConfig.seed` is set. Each seed runs in a separate process with a fixed 
 **Implications:**
 - Differences between two runs with the same seed come from code changes, not noise. A change that should not alter
   behaviour (a refactor) can be verified by comparing CSVs from the same seed.
-- Run-to-run variation only comes from **different seeds**, so judge changes across several seeds (3 is the agreed
-  default), never from one seed.
+- Run-to-run variation only comes from **different seeds**, so judge changes across several seeds, never from one seed.
+- **The agreed standard is 3 seeds × 40,000 decisions** (owner decision 2026-12-11). The owner prefers longer runs to
+  more seeds, so that learning effects show. It was 3 × 20,000 until then, so results before that date are 20k runs.
 - Determinism has been checked on this machine only: CPU (torch 2.1, 4 threads) and, since #36, the RTX 2060 GPU.
   On the GPU, two same-seed 3,000-decision runs (123 training steps) gave identical CSVs.
 - **CPU and GPU runs of the same seed differ** (different kernels), so a GPU result is only comparable with other GPU
