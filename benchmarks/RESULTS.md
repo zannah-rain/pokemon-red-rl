@@ -8,6 +8,20 @@ Values are mean (min–max) across seeds at the final decision.
 
 <!-- New entries go at the top. Record: date, git commit, what changed, the command(s), and the table. -->
 
+## 2026-12-11 · #7 target network in eval mode (`fix/7-target-eval`, `d73d5c5`), GPU
+
+- **Command:** `python .worktrees/fix-7/benchmark.py run --name fix7-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
+  (`--device cuda` works around #43).
+- **Result: passes.** The approved rule was "no worse than the reference seed range". It's better on every mean, and
+  every seed's tiles AUC (177, 256, 203) is above the reference's lowest seed (113). Removing dropout noise from the
+  bootstrap and prediction targets looks like a real gain, though 3 seeds can't prove it.
+
+| Run | Seeds | Unique tiles | Unique maps | Got a Pokémon | Decisions to first Pokémon | Pokédex seen | Badges | Score | Tiles AUC | Minutes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| f36-gpu-learn | 3 | 301 (267–370) | 5 (5–5) | 1/3 | 3491 (3491–3491) | 1 (0–2) | 0 (0–0) | 123 (0–370) | 164 (113–257) | 19.2 (18.8–19.4) |
+| fix7-gpu-learn | 3 | 343 (316–382) | 5 (5–5) | 2/3 | 12067 (11755–12379) | 1 (0–2) | 0 (0–0) | 249 (0–377) | 212 (177–256) | 18.7 (18.6–18.8) |
+
+
 ## 2026-12-11 · #36 deterministic GPU training (`feat/36-gpu-training`, `4006780`), **GPU (RTX 2060)**
 
 - **Command:** `python .worktrees/fix-7/benchmark.py run --name f36-gpu-learn --policy learn --seeds 0 1 2 --decisions 20000 --device cuda`
