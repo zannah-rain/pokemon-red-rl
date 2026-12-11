@@ -2,6 +2,8 @@ import sys
 import os
 import numpy as np
 
+from exploration import ExplorationTracker
+
 
 # Accodring to interwebs
 max_hp = 703  # Max hp in game
@@ -25,9 +27,12 @@ class ScoreTracker:
 
     def __init__(self,
                  current_player_money: float = 0,
-                 current_badges: float = 0):
+                 current_badges: float = 0,
+                 exploration: ExplorationTracker = None):
         self.current_player_money = current_player_money
         self.current_badges = current_badges
+        # Unique tiles and maps visited (#29, #30): saved and reloaded with the checkpoints by pokered.run
+        self.exploration = exploration if exploration is not None else ExplorationTracker()
 
     def money_delta(self, player_data) -> float:
         new_money = player_data.money
@@ -41,7 +46,8 @@ class ScoreTracker:
         self.current_badges = new_badges
         return delta
 
-    def calculate_score(self, player_data, wrapper) -> float:
+    def calculate_score(self, player_data, wrapper, game) -> float:
+        self.exploration.visit_from_game(game)
         money_delta = self.money_delta(player_data)
         badges_delta = self.badges_delta(player_data)
         pokemon_in_party = player_data.num_pokemon_in_party
@@ -108,15 +114,10 @@ class ScoreTracker:
             # pokemon_in_party + # Full party better (now covered by player party reward)
             pokedex.get_number_pokemon_caught() + 
             pokedex.get_number_pokemon_seen() +
-            player_party_reward
+            player_party_reward +
+            self.exploration.score  # +1 per new tile, +10 per new map: reward is the score change, so each first visit pays once
             # recent_outcome_learner_loss / 2  # The worse the understanding of the outcome, the better! (weird!) NOW HANDLED DIRECTLY IN LEARNER!
         )
 
         return reward
 
-
-score_tracker = ScoreTracker()
-
-
-def calculate_score(player_data, wrapper) -> float:
-    return score_tracker.calculate_score(player_data, wrapper)

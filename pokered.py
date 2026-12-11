@@ -40,7 +40,8 @@ from typing import Callable, Optional
 
 from player import Player
 from player_network import InternalNetworkState, NetworkState, NamedNetworkOutputs
-from calculate_score import calculate_score
+from calculate_score import ScoreTracker
+from exploration import ExplorationTracker
 
 from collections import namedtuple, deque
 from pathlib import Path
@@ -70,6 +71,7 @@ LR = 0.001
 PLAYER_NET_INTERNAL_LAYER_SIZE = 512
 
 PLAYER_JSON_INFO_FILENAME = "player_network_info.json"
+EXPLORATION_FILENAME = "exploration.json"  # Tiles and maps already visited, so a resumed run isn't paid for them again
 PLAYER_CHECKPOINT_FILENAME = "player.pkl"
 PLAYER_OPTIMIZER_FILENAME = "player_opt.pkl"
 TARGET_CHECKPOINT_FILENAME = "target.pkl"
@@ -251,6 +253,10 @@ def run(config: RunConfig = RunConfig()) -> None:
             base_game.load_state(f)
         print("Reloaded past state!")
 
+    # One score tracker per run (it holds state: money, badges, tiles and maps visited)
+    exploration_path = config.checkpoint_dir / EXPLORATION_FILENAME
+    score_tracker = ScoreTracker(exploration=ExplorationTracker.load(exploration_path) if exploration_path.exists() else None)
+
 
     action = None
     score = None
@@ -293,7 +299,7 @@ def run(config: RunConfig = RunConfig()) -> None:
 
         # Handle rewards
         prior_score = score
-        score = calculate_score(player_data=player_data, wrapper=wrapper)
+        score = score_tracker.calculate_score(player_data=player_data, wrapper=wrapper, game=base_game)
 
         # player(forward) to now return internal state as well!!
         # Calculate current excitement / interest to feed back in!
@@ -389,6 +395,7 @@ def run(config: RunConfig = RunConfig()) -> None:
             with open(config.game_state_path, "wb") as f:
                 base_game.save_state(f)
             player.save_checkpoint()
+            score_tracker.exploration.save(exploration_path)
             torch.save(player.memory.memory, config.memory_path)
 
         if config.policy == "learn" and decisions_since_last_training % PLOT_EVERY == 0:

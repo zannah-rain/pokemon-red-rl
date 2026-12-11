@@ -21,43 +21,29 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import List, Optional
+
+# RAM addresses and the start-of-game rule live in exploration.py, shared with the reward (issues #29, #30)
+from exploration import (RAM_CUR_MAP, RAM_PARTY_COUNT, RAM_X_COORD, RAM_Y_COORD,  # noqa: F401 (re-exported for tests)
+                         START_MAP_REDS_HOUSE_2F, ExplorationTracker)
 
 RESULTS_DIR = Path("benchmarks/results")
 POLICIES = ("learn", "frozen", "random")  # Kept in sync with pokered.POLICIES (not imported, to keep this module light)
 
-# Pokémon Red RAM addresses (pokered disassembly), checked against screenshots
-RAM_CUR_MAP = 0xD35E
-RAM_Y_COORD = 0xD361
-RAM_X_COORD = 0xD362
-RAM_PARTY_COUNT = 0xD163
-
-# Every new game starts in the player's bedroom. On the title screen the map and position bytes read
-# (0, 0, 0), which would wrongly count as Pallet Town, so nothing is counted until the map first reads as
-# the bedroom. The game sets this during Oak's intro (checked: about decision 23 with 30 frames per decision),
-# and the position then stays on the start tile (3, 6) until the player gains control, so the only thing
-# counted early is the start tile itself.
-START_MAP_REDS_HOUSE_2F = 38
 
 CSV_FIELDS = ["decision", "unique_tiles", "unique_maps", "party", "first_party_decision", "pokedex_seen",
               "pokedex_caught", "badges", "score", "train_steps", "wall_seconds", "map_id", "x", "y"]
 
 
 @dataclass
-class ProgressTracker:
-    """Counts unique tiles and maps visited, starting once the player first appears in their bedroom."""
-    started: bool = False
-    tiles: Set[Tuple[int, int, int]] = field(default_factory=set)
-    maps: Set[int] = field(default_factory=set)
+class ProgressTracker(ExplorationTracker):
+    """The reward's tile and map counting (same class, same rules), plus the decision of the first Pokémon."""
     first_party_decision: Optional[int] = None
 
     def update(self, decision: int, map_id: int, x: int, y: int, party: int) -> None:
+        self.visit(map_id, x, y)
         if not self.started:
-            if map_id != START_MAP_REDS_HOUSE_2F:
-                return
-            self.started = True
-        self.tiles.add((map_id, x, y))
-        self.maps.add(map_id)
+            return
         if party > 0 and self.first_party_decision is None:
             self.first_party_decision = decision
 
