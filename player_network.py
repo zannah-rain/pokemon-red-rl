@@ -3,7 +3,6 @@ import torch.nn as nn
 import torch.optim as optim
 
 from pathlib import Path
-from self_attention import SelfAttention
 from convolution import Convolution
 from dataclasses import dataclass
 from typing import Any, List
@@ -135,9 +134,6 @@ class PlayerNetwork(torch.nn.Module):
         self.internal_lstm_layer = nn.LSTM(input_size=internal_layer_size, hidden_size=internal_layer_size, dropout=0.2, batch_first=True, num_layers=1)
         self.internal_lstm_layer_norm = nn.LayerNorm(internal_layer_size)
 
-        # 800k parameters in self attention layer
-        self.internal_attention_layer_1 = SelfAttention(embedding_dim=internal_layer_size)
-        self.internal_attention_layer_1_norm = nn.LayerNorm(internal_layer_size)
 
         self.outputs_info = outputs
         # 16k parameters in all output layers combined
@@ -191,8 +187,6 @@ class PlayerNetwork(torch.nn.Module):
         x = x + self.internal_linear_layer_2(x)
         x = self.internal_linear_layer_2_norm(x)
 
-        x = x + self.internal_attention_layer_1(x)
-        x = self.internal_attention_layer_1_norm(x)
 
         lstm_out, (hidden_state.lstm_hidden_state, hidden_state.lstm_cell_state) = self.internal_lstm_layer(x.unsqueeze(1), (hidden_state.lstm_hidden_state, hidden_state.lstm_cell_state))
 
